@@ -25,7 +25,8 @@ class DioClient {
   /// The deployed backend server root (no trailing slash, no /api/v1).
   /// Use this when constructing media/upload URLs from relative paths
   /// returned by the backend (e.g. "/uploads/file.jpg").
-  static const String serverBaseUrl = 'https://cfs-backend-tisy.onrender.com';
+  // static const String serverBaseUrl = 'https://cfs-backend-tisy.onrender.com';
+  static const String serverBaseUrl = 'http://10.0.2.2:5001';
 
   String getBaseUrl() {
     return '$serverBaseUrl/api/v1';
@@ -35,8 +36,8 @@ class DioClient {
   void _configureDio() {
     _dio.options = BaseOptions(
       baseUrl: getBaseUrl(),
-      connectTimeout: const Duration(seconds: 50),
-      receiveTimeout: const Duration(seconds: 50),
+      connectTimeout: const Duration(seconds: 90),
+      receiveTimeout: const Duration(seconds: 90),
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',

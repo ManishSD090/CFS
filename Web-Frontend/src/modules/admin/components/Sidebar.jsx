@@ -23,7 +23,7 @@ export default function Sidebar() {
           <BarChart2 size={15} className="text-white" />
         </div>
         <span className="font-semibold text-gray-900 text-base tracking-tight">
-          SampleWeb
+          ConstructIO
         </span>
       </div>
 

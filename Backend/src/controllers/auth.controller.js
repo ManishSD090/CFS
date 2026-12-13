@@ -48,6 +48,7 @@ export const login = async (req, res) => {
             rolePermissions: { include: { permission: true } },
           },
         },
+        userPermissions: { include: { permission: true } },
       },
     });
 
@@ -67,6 +68,12 @@ export const login = async (req, res) => {
     }
 
     // Verify password
+    if (!user.password) {
+      return res.status(401).json({
+        success: false,
+        message: 'No password set for this account. Please login with OTP.',
+      });
+    }
     const isValidPassword = await bcrypt.compare(password, user.password);
     if (!isValidPassword) {
       return res.status(401).json({

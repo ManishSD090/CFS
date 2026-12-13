@@ -264,8 +264,8 @@ class _CreateWPRScreenState extends ConsumerState<CreateWPRScreen> {
                                 child: Container(
                                     padding: const EdgeInsets.all(4),
                                     decoration: BoxDecoration(
-                                        color:
-                                            AppColors.alertRed.withOpacity(0.1),
+                                        color: AppColors.alertRed
+                                            .withValues(alpha: 0.1),
                                         shape: BoxShape.circle),
                                     child: const Icon(Icons.remove,
                                         color: AppColors.alertRed, size: 18)),
@@ -336,7 +336,8 @@ class _CreateWPRScreenState extends ConsumerState<CreateWPRScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5))),
+            border: Border.all(
+                color: AppColors.primaryBlue.withValues(alpha: 0.5))),
         child: Row(children: [
           Expanded(
               child: Text(_weekController.text.isEmpty
@@ -624,7 +625,8 @@ class _CreateWPRScreenState extends ConsumerState<CreateWPRScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5))),
+            border: Border.all(
+                color: AppColors.primaryBlue.withValues(alpha: 0.5))),
         child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
                 value: items.contains(value) ? value : null,
@@ -651,7 +653,10 @@ class _RowInfo extends StatelessWidget {
   final Color? valueColor;
   final bool isBold;
   const _RowInfo(
-      {required this.label, required this.value, this.valueColor});
+      {required this.label,
+      required this.value,
+      this.valueColor,
+      this.isBold = false});
   @override
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -724,7 +729,7 @@ class _DottedPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = AppColors.primaryBlue.withOpacity(0.5)
+      ..color = AppColors.primaryBlue.withValues(alpha: 0.5)
       ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke;
     final path = Path()

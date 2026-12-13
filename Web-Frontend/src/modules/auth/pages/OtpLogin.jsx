@@ -230,8 +230,8 @@ export default function OtpLoginPage() {
 
             {/* Logo */}
             <div className="flex items-center justify-center gap-3 mb-8">
-              <img src="/Logo ConstructionSite Management.svg" alt="Brand Logo" className="h-10 sm:h-11" />
-              <span className="text-[26px] font-bold text-[#0066CC] tracking-tight">SampleWeb</span>
+              <img src="/constructio-logo.png" alt="ConstructIO Logo" className="h-10 sm:h-11" />
+              <span className="text-[26px] font-bold text-[#0066CC] tracking-tight">ConstructIO</span>
             </div>
 
             {/* Heading */}

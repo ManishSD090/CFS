@@ -165,8 +165,8 @@ const Login = () => {
                         
                         {/* Centered Logo */}
                         <div className="flex items-center justify-center gap-3 mb-10 transition-transform duration-300 hover:scale-105 cursor-default">
-                            <img src="/Logo ConstructionSite Management.svg" alt="Brand Logo" className="h-10 sm:h-11" />
-                            <span className="text-[26px] font-bold text-[#0066CC] tracking-tight">SampleWeb</span>
+                            <img src="/constructio-logo.png" alt="ConstructIO Logo" className="h-10 sm:h-11" />
+                            <span className="text-[26px] font-bold text-[#0066CC] tracking-tight">ConstructIO</span>
                         </div>
 
                         {/* Welcome Text */}

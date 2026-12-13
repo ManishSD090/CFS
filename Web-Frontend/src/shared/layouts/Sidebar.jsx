@@ -33,7 +33,7 @@ export default function Sidebar({ isOpen, onClose }) {
             <div className="w-2.5 h-7 bg-brand-500 rounded-sm"></div>
             <div className="w-2.5 h-4 bg-brand-400 rounded-sm"></div>
           </div>
-          <span className="text-lg font-bold text-brand-600">SampleWeb</span>
+          <span className="text-lg font-bold text-brand-600">ConstructIO</span>
         </div>
 
         {/* Nav */}
