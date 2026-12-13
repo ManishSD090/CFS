@@ -9,7 +9,8 @@ import 'package:construction_erp/controllers/inventory/procurement_controller.da
 import 'package:construction_erp/models/procurement.dart';
 
 class PurchaseOrderListScreen extends ConsumerStatefulWidget {
-  const PurchaseOrderListScreen({super.key});
+  final String? projectId;
+  const PurchaseOrderListScreen({super.key, this.projectId});
 
   @override
   ConsumerState<PurchaseOrderListScreen> createState() =>
@@ -42,7 +43,10 @@ class _PurchaseOrderListScreenState
 
     // Initial fetch
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(procurementControllerProvider.notifier).refresh();
+      ref.read(procurementControllerProvider.notifier).refresh(
+            projectId: widget.projectId,
+            clearProjectFilter: widget.projectId == null,
+          );
     });
 
     // Pagination listener
@@ -274,7 +278,11 @@ class _PurchaseOrderListScreenState
               ),
               data: (procState) {
                 // Apply local date filter if selected (since API doesn't handle exact date match easily in our current setup)
-                List<PurchaseOrder> orders = procState.purchaseOrders;
+                List<PurchaseOrder> orders = widget.projectId != null
+                    ? procState.purchaseOrders
+                        .where((o) => o.projectId == widget.projectId)
+                        .toList()
+                    : procState.purchaseOrders;
                 if (_selectedDate != null) {
                   orders = orders.where((o) {
                     return o.createdAt.year == _selectedDate!.year &&
@@ -292,7 +300,10 @@ class _PurchaseOrderListScreenState
                 return RefreshIndicator(
                   onRefresh: () => ref
                       .read(procurementControllerProvider.notifier)
-                      .refresh(),
+                      .refresh(
+                        projectId: widget.projectId,
+                        clearProjectFilter: widget.projectId == null,
+                      ),
                   child: ListView.builder(
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -319,7 +330,10 @@ class _PurchaseOrderListScreenState
         onPressed: () {
           Navigator.push(
             context,
-            MaterialPageRoute(builder: (context) => const CreatePOScreen()),
+            MaterialPageRoute(
+                builder: (context) => CreatePOScreen(
+                      projectId: widget.projectId,
+                    )),
           );
         },
         backgroundColor: const Color(0xFF0D6EFD),

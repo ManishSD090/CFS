@@ -998,6 +998,9 @@ export const getProjectStatistics = async (req, res) => {
       teamCount,
       attendanceStats,
       activeBudget,
+      recentDprs,
+      recentTasks,
+      milestonesList,
     ] = await Promise.all([
       // Task statistics
       prisma.task.groupBy({
@@ -1067,6 +1070,30 @@ export const getProjectStatistics = async (req, res) => {
           isActive: true,
           status: 'ACTIVE',
         },
+      }),
+
+      // Recent DPRs for this project
+      prisma.dailyProgressReport.findMany({
+        where: { projectId: id },
+        select: { id: true, reportNo: true, status: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      }),
+
+      // Recent Tasks for this project
+      prisma.task.findMany({
+        where: { projectId: id },
+        select: { id: true, title: true, status: true, updatedAt: true },
+        orderBy: { updatedAt: 'desc' },
+        take: 5,
+      }),
+
+      // Milestones for this project
+      prisma.milestone.findMany({
+        where: { projectId: id },
+        select: { id: true, name: true, dueDate: true, status: true },
+        orderBy: { dueDate: 'asc' },
+        take: 5,
       }),
     ]);
 
@@ -1141,6 +1168,23 @@ export const getProjectStatistics = async (req, res) => {
         utilizationRate: baseBudget > 0 ? (totalSpent / baseBudget) * 100 : 0,
         hasActiveBudget: !!activeBudget, // Adding a flag so frontend knows which budget this is
       },
+      recentActivities: [
+        ...recentDprs.map((d) => ({
+          id: d.id,
+          type: 'DPR',
+          title: `DPR ${d.reportNo} (${d.status})`,
+          date: d.createdAt,
+        })),
+        ...recentTasks.map((t) => ({
+          id: t.id,
+          type: 'TASK',
+          title: `Task: ${t.title} (${t.status})`,
+          date: t.updatedAt,
+        })),
+      ]
+        .sort((a, b) => new Date(b.date) - new Date(a.date))
+        .slice(0, 5),
+      milestonesList,
     };
 
     res.json({

@@ -391,12 +391,24 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
 
   Widget _buildTimelineTab() {
     return Consumer(builder: (context, ref, child) {
-      final state = ref.watch(timelineControllerProvider).valueOrNull;
-      if (state != null && state.timelines.isNotEmpty) {
-        return TimelineTab(timelineId: state.timelines.first.id);
-      }
-      return const Center(
-          child: Text("No Timeline found. Click + to create one."));
+      final timelineAsync = ref.watch(timelineControllerProvider);
+      return timelineAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, _) => Center(child: Text("Error loading timeline: $err")),
+        data: (state) {
+          final projectTimelines =
+              state.timelines.where((t) => t.projectId == project.id).toList();
+          if (projectTimelines.isNotEmpty) {
+            final timeline = projectTimelines.first;
+            return TimelineTab(
+              key: ValueKey(timeline.id),
+              timelineId: timeline.id,
+            );
+          }
+          return const Center(
+              child: Text("No Timeline found. Click + to create one."));
+        },
+      );
     });
   }
 
@@ -795,12 +807,42 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
                     color: Colors.grey,
                     size: 18)))
       ]));
-  Widget _buildRecentActivities() =>
-      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text("Recent Activities",
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        _activityItem(Icons.attachment, "DPR submitted", "Today 6:30 PM")
-      ]);
+  Widget _buildRecentActivities() {
+    final activities =
+        (_projectStats?['recentActivities'] as List<dynamic>?) ?? [];
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text("Recent Activities",
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      const SizedBox(height: 8),
+      if (_isLoadingStats)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        )
+      else if (activities.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text("No recent activities yet.",
+              style: TextStyle(color: Colors.grey, fontSize: 13)),
+        )
+      else
+        ...activities.map((a) {
+          final map = a as Map<String, dynamic>;
+          final type = (map['type'] ?? '').toString();
+          final title = (map['title'] ?? 'Activity').toString();
+          final rawDate = map['date']?.toString();
+          final parsed = rawDate != null ? DateTime.tryParse(rawDate) : null;
+          final timeLabel = parsed != null
+              ? DateFormat('dd MMM, hh:mm a').format(parsed.toLocal())
+              : '';
+          final icon =
+              type == 'DPR' ? Icons.description_outlined : Icons.task_alt;
+          return _activityItem(icon, title, timeLabel);
+        }),
+    ]);
+  }
+
   Widget _activityItem(IconData i, String t, String time) => ListTile(
       leading: Icon(i, color: AppColors.primaryBlue, size: 20),
       title: Text(t, style: const TextStyle(fontSize: 13)),
@@ -808,14 +850,43 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
           Text(time, style: const TextStyle(color: Colors.grey, fontSize: 11)),
       contentPadding: EdgeInsets.zero,
       dense: true);
-  Widget _buildMilestones() => Column(children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          const Text("Milestones",
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          TextButton(onPressed: () {}, child: const Text("View all"))
-        ]),
-        _milestoneItem("Foundation Work", "28 Dec 2025", true)
-      ]);
+
+  Widget _buildMilestones() {
+    final milestones =
+        (_projectStats?['milestonesList'] as List<dynamic>?) ?? [];
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        const Text("Milestones",
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      ]),
+      const SizedBox(height: 8),
+      if (_isLoadingStats)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        )
+      else if (milestones.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text("No milestones yet.",
+              style: TextStyle(color: Colors.grey, fontSize: 13)),
+        )
+      else
+        ...milestones.map((m) {
+          final map = m as Map<String, dynamic>;
+          final name = (map['name'] ?? 'Milestone').toString();
+          final rawDue = map['dueDate']?.toString();
+          final parsed = rawDue != null ? DateTime.tryParse(rawDue) : null;
+          final dueLabel = parsed != null
+              ? DateFormat('dd MMM yyyy').format(parsed.toLocal())
+              : '';
+          final isCompleted =
+              (map['status'] ?? '').toString().toUpperCase() == 'COMPLETED';
+          return _milestoneItem(name, dueLabel, isCompleted);
+        }),
+    ]);
+  }
   Widget _milestoneItem(String t, String d, bool c) => Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
@@ -848,6 +919,7 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
               .read(timelineControllerProvider)
               .valueOrNull
               ?.timelines
+              .where((t) => t.projectId == project.id)
               .firstOrNull
               ?.id;
 

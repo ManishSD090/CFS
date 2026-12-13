@@ -84,6 +84,13 @@ final pendingPOApprovalsProvider =
   return controller.getPendingPOApprovals(projectId: projectId);
 });
 
+/// Fetches Approved / Rejected PO Approval History
+final poApprovalHistoryProvider =
+    FutureProvider<List<PurchaseOrder>>((ref) async {
+  final controller = ref.read(procurementControllerProvider.notifier);
+  return controller.getPOApprovalHistory();
+});
+
 // ==========================================================================
 // CONTROLLER
 // ==========================================================================
@@ -181,10 +188,17 @@ class ProcurementController extends AsyncNotifier<ProcurementState> {
   // ==========================================================================
 
   Future<void> refresh(
-      {String? search, String? status, String? projectId}) async {
+      {String? search,
+      String? status,
+      String? projectId,
+      bool clearProjectFilter = false}) async {
     if (search != null) _currentSearch = search;
     if (status != null) _currentStatus = status;
-    if (projectId != null) _currentProjectId = projectId;
+    if (clearProjectFilter) {
+      _currentProjectId = null;
+    } else if (projectId != null) {
+      _currentProjectId = projectId;
+    }
 
     final currentState = state.value;
     state = currentState != null
@@ -644,6 +658,32 @@ class ProcurementController extends AsyncNotifier<ProcurementState> {
     return (response.data['data'] as List)
         .map((e) => PurchaseOrder.fromJson(e))
         .toList();
+  }
+
+  Future<List<PurchaseOrder>> getPOApprovalHistory({int limit = 25}) async {
+    final results = await Future.wait([
+      _dioClient.dio.get(_poPath, queryParameters: {
+        'page': 1,
+        'limit': limit,
+        'status': 'APPROVED',
+      }),
+      _dioClient.dio.get(_poPath, queryParameters: {
+        'page': 1,
+        'limit': limit,
+        'status': 'REJECTED',
+      }),
+    ]);
+
+    final approved = (results[0].data['data'] as List? ?? [])
+        .map((e) => PurchaseOrder.fromJson(e))
+        .toList();
+    final rejected = (results[1].data['data'] as List? ?? [])
+        .map((e) => PurchaseOrder.fromJson(e))
+        .toList();
+
+    final combined = [...approved, ...rejected]
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return combined;
   }
 
   // ==========================================================================

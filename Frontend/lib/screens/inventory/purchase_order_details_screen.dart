@@ -903,11 +903,19 @@ class _PurchaseOrderDetailsScreenState
             .markAsOrdered(po.id, DateTime.now());
       }));
     } else if (po.status == 'ORDERED' || po.status == 'PARTIALLY_RECEIVED') {
-      // Option to Bypass GRN entirely
-      actions.add(_buildActionButton("Mark Received", Colors.orange,
-          () => _confirmMarkAsReceived(context, po.id),
-          isOutlined: true));
-      actions.add(const SizedBox(width: 12));
+      final hasMaterialItems =
+          (po.items ?? []).any((item) => item.materialId != null);
+      final hasPassedGrn = (po.receipts ?? []).any((r) =>
+              ['PASSED', 'ACCEPTED'].contains(r.inspectionStatus.toUpperCase()) ||
+              r.stockUpdated) ||
+          (po.items ?? []).any((item) => item.receivedQuantity > 0);
+
+      if (!hasMaterialItems || hasPassedGrn) {
+        actions.add(_buildActionButton("Mark Received", Colors.orange,
+            () => _confirmMarkAsReceived(context, po.id),
+            isOutlined: true));
+        actions.add(const SizedBox(width: 12));
+      }
       // Primary GRN Path
       actions.add(_buildActionButton("Create GRN", const Color(0xFF00B48A), () {
         Navigator.push(

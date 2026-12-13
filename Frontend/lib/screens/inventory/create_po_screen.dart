@@ -11,7 +11,8 @@ import 'package:construction_erp/models/budget.dart';
 import 'package:construction_erp/models/material.dart' as erp_mat;
 
 class CreatePOScreen extends ConsumerStatefulWidget {
-  const CreatePOScreen({super.key});
+  final String? projectId;
+  const CreatePOScreen({super.key, this.projectId});
 
   @override
   ConsumerState<CreatePOScreen> createState() => _CreatePOScreenState();
@@ -52,6 +53,8 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
   // Multiple Items State
   final List<Map<String, dynamic>> _addedItems = [];
   String? _selectedMaterialId;
+  List<erp_mat.Material> _masterMaterials = [];
+  bool _isLoadingMasterMaterials = false;
   String? _selectedMaterialRequestId;
   String? _selectedMaterialRequestNo;
   String? _selectedBudgetCategoryId; // NEW: Track selected budget category
@@ -66,14 +69,36 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedProjectId = widget.projectId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(inventoryControllerProvider.notifier).refresh();
       ref.read(procurementControllerProvider.notifier).refresh();
+      _loadMasterMaterials();
     });
 
     _itemQtyController.addListener(() => setState(() {}));
     _itemPriceController.addListener(() => setState(() {}));
     _itemGstController.addListener(() => setState(() {}));
+  }
+
+  Future<void> _loadMasterMaterials() async {
+    if (!mounted) return;
+    setState(() => _isLoadingMasterMaterials = true);
+    try {
+      final mats = await ref
+          .read(inventoryControllerProvider.notifier)
+          .getAllMaterials(limit: 100);
+      if (mounted) {
+        setState(() {
+          _masterMaterials = mats;
+          _isLoadingMasterMaterials = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingMasterMaterials = false);
+      }
+    }
   }
 
   @override
@@ -401,16 +426,21 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
     }
 
     // Dynamically fetch ALL materials to allow purchasing anything
-    List<erp_mat.Material> allMaterials = [];
-    bool isMaterialsLoading = false;
+    final List<erp_mat.Material> allMaterials = [];
+    final uniqueMatIds = <String>{};
+    for (var mat in _masterMaterials) {
+      if (!uniqueMatIds.contains(mat.id)) {
+        allMaterials.add(mat);
+        uniqueMatIds.add(mat.id);
+      }
+    }
 
     final invStateAsync = ref.watch(inventoryControllerProvider);
     final invState = invStateAsync.value;
-    
-    if (invStateAsync.isLoading) {
-      isMaterialsLoading = true;
-    } else if (invState != null) {
-      final uniqueMatIds = <String>{};
+    final bool isMaterialsLoading =
+        _isLoadingMasterMaterials || (allMaterials.isEmpty && invStateAsync.isLoading);
+
+    if (invState != null) {
       for (var inv in invState.inventoryItems) {
         if (inv.material != null && !uniqueMatIds.contains(inv.material!.id)) {
           allMaterials.add(inv.material!);
@@ -552,7 +582,7 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildLabel("Location (Project) *"),
+                              _buildLabel("Project *"),
                               Container(
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 12),
@@ -960,7 +990,8 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
                                     _buildTextField("18",
                                         controller: _itemGstController,
                                         isNumber: true,
-                                        isWhiteBg: true),
+                                        isWhiteBg: true,
+                                        readOnly: true),
                                   ],
                                 ),
                               ),
@@ -1075,9 +1106,11 @@ class _CreatePOScreenState extends ConsumerState<CreatePOScreen> {
       {TextEditingController? controller,
       bool isNumber = false,
       bool isWhiteBg = false,
+      bool readOnly = false,
       int maxLines = 1}) {
     return TextField(
       controller: controller,
+      readOnly: readOnly,
       maxLines: maxLines,
       keyboardType: isNumber
           ? const TextInputType.numberWithOptions(decimal: true)

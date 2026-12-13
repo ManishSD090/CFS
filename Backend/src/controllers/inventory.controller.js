@@ -1185,10 +1185,22 @@ export const getAllEquipment = async (req, res) => {
 };
 
 export const getEquipmentById = async (req, res) => {
-  const { id } = req.params;
-  const equipment = await prisma.equipment.findUnique({ where: { id } });
-  if (!equipment) return res.status(404).json({ message: 'Not found' });
-  res.json({ success: true, data: equipment });
+  try {
+    if (!req.user)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Authentication required' });
+    const { companyId } = req.user;
+    const { id } = req.params;
+    const equipment = await prisma.equipment.findFirst({
+      where: { id, companyId },
+    });
+    if (!equipment)
+      return res.status(404).json({ success: false, message: 'Not found' });
+    res.json({ success: true, data: equipment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
 };
 
 export const createEquipment = async (req, res) => {
@@ -1214,18 +1226,68 @@ export const createEquipment = async (req, res) => {
 };
 
 export const updateEquipment = async (req, res) => {
-  const { id } = req.params;
-  const equipment = await prisma.equipment.update({
-    where: { id },
-    data: req.body,
-  });
-  res.json({ success: true, data: equipment });
+  try {
+    if (!req.user)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Authentication required' });
+    const { userId, companyId } = req.user;
+    const { id } = req.params;
+
+    const hasPermission = await checkInventoryPermission(
+      userId,
+      companyId,
+      'INVENTORY_UPDATE'
+    );
+    if (!hasPermission)
+      return res
+        .status(403)
+        .json({ success: false, message: 'Permission denied' });
+
+    const existing = await prisma.equipment.findFirst({
+      where: { id, companyId },
+    });
+    if (!existing)
+      return res
+        .status(404)
+        .json({ success: false, message: 'Equipment not found' });
+
+    const equipment = await prisma.equipment.update({
+      where: { id },
+      data: req.body,
+    });
+    res.json({ success: true, data: equipment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
 };
 
 export const deleteEquipment = async (req, res) => {
   try {
+    if (!req.user)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Authentication required' });
+    const { userId, companyId } = req.user;
     const { id } = req.params;
-    const equipment = await prisma.equipment.findUnique({ where: { id } });
+
+    const hasPermission = await checkInventoryPermission(
+      userId,
+      companyId,
+      'INVENTORY_DELETE'
+    );
+    if (!hasPermission)
+      return res
+        .status(403)
+        .json({ success: false, message: 'Permission denied' });
+
+    const equipment = await prisma.equipment.findFirst({
+      where: { id, companyId },
+    });
+    if (!equipment)
+      return res
+        .status(404)
+        .json({ success: false, message: 'Equipment not found' });
     if (equipment.status === 'IN_USE')
       return res
         .status(400)
@@ -1458,8 +1520,15 @@ export const getAllMaterials = async (req, res) => {
 
 export const getMaterialById = async (req, res) => {
   try {
+    if (!req.user)
+      return res
+        .status(401)
+        .json({ success: false, message: 'Authentication required' });
+    const { companyId } = req.user;
     const { id } = req.params;
-    const material = await prisma.material.findUnique({ where: { id } });
+    const material = await prisma.material.findFirst({
+      where: { id, companyId },
+    });
     if (!material)
       return res
         .status(404)
@@ -1488,6 +1557,14 @@ export const updateMaterial = async (req, res) => {
       return res
         .status(403)
         .json({ success: false, message: 'Permission denied' });
+
+    const existing = await prisma.material.findFirst({
+      where: { id, companyId },
+    });
+    if (!existing)
+      return res
+        .status(404)
+        .json({ success: false, message: 'Material not found' });
 
     const material = await prisma.material.update({
       where: { id },
@@ -1518,6 +1595,14 @@ export const deleteMaterial = async (req, res) => {
       return res
         .status(403)
         .json({ success: false, message: 'Permission denied' });
+
+    const existingMaterial = await prisma.material.findFirst({
+      where: { id, companyId },
+    });
+    if (!existingMaterial)
+      return res
+        .status(404)
+        .json({ success: false, message: 'Material not found' });
 
     const inventory = await prisma.inventory.findFirst({
       where: {
@@ -1683,9 +1768,13 @@ export const getLowStockReport = async (req, res) => {
       return acc;
     }, {});
 
-    const lowStockItems = materials
+    const scopedMaterials = projectId
+      ? materials.filter((mat) => inventoryMap[mat.id] !== undefined)
+      : materials;
+
+    const lowStockItems = scopedMaterials
       .map((mat) => {
-        const currentStock = inventoryMap[mat.id] || 0;
+        const currentStock = inventoryMap[mat.id] ?? 0;
         return {
           ...mat,
           currentStock: currentStock, // Renamed for generic use

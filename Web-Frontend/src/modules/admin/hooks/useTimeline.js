@@ -35,6 +35,9 @@ const useTimeline = (projectId) => {
           console.warn("Timeline progress error (ignored):", progErr);
           setProgress(null);
         }
+      } else {
+        setCurrentTimeline(null);
+        setProgress(null);
       }
     } catch (err) {
       console.error("Timeline error:", err);

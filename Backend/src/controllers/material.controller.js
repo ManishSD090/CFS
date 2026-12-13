@@ -421,6 +421,19 @@ export const updateMaterial = async (req, res) => {
     // Handle project connections if provided
     let updateData = { ...updates };
     if (updates.projectIds) {
+      const validProjects = await prisma.project.findMany({
+        where: {
+          id: { in: updates.projectIds },
+          companyId: req.user.companyId,
+        },
+        select: { id: true },
+      });
+      if (validProjects.length !== updates.projectIds.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'One or more project IDs are invalid for your company',
+        });
+      }
       updateData = {
         ...updates,
         projects: {

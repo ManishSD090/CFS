@@ -284,7 +284,9 @@ class _ProjectInventoryDashboardScreenState
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (context) => const PurchaseOrderListScreen()),
+                        builder: (context) => PurchaseOrderListScreen(
+                              projectId: widget.projectId,
+                            )),
                   );
                 },
                 style: ElevatedButton.styleFrom(

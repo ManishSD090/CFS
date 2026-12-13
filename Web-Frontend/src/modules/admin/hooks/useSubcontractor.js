@@ -21,31 +21,55 @@ const useSubcontractor = (projectId) => {
       const list = await getSubcontractors();
       
       console.log("Fetched globally:", list);
-      const mapped = list.map(item => ({
-        // Global contractor does not have a local project assignment ID yet
-        contractorProjectId: null,
-        
-        // The Contractor ID and details
-        id: item.id,
-        name: item.name || "N/A",
-        phone: item.phone || "",
-        email: item.email || "",
-        workType: item.workTypes?.join(", ") || "",
-        status: item.status || "Active",
-        type: item.type || "Company",
-        
-        // No specific project assignment details natively
-        start: 'N/A',
-        end: 'N/A',
-        rawStartDate: null,
-        rawEndDate: null,
-        contract: 0,
-        budget: 0, 
-        
-        // Stats
-        workers: item.stats?.totalWorkers || 0,
-        project: "N/A"
-      }));
+      const formatDate = (val) => {
+        if (!val) return 'N/A';
+        const d = new Date(val);
+        return Number.isNaN(d.getTime())
+          ? 'N/A'
+          : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      };
+
+      const mapped = list.map(item => {
+        const allAssignments = Array.isArray(item.projects) ? item.projects : [];
+        const currentAssignment = allAssignments.find(p => p.projectId === projectId) || null;
+        const primaryAssignment = currentAssignment || allAssignments[0] || null;
+
+        return {
+          contractorProjectId: currentAssignment?.id || null,
+          isAssignedToCurrentProject: Boolean(currentAssignment),
+          assignedProjects: allAssignments.map(a => ({
+            id: a.id,
+            projectId: a.projectId,
+            projectName: a.project?.name || a.title || a.projectCode || 'Project',
+            start: formatDate(a.startDate),
+            end: formatDate(a.endDate),
+            rawStartDate: a.startDate || null,
+            rawEndDate: a.endDate || null,
+            status: a.status || 'TODO',
+          })),
+
+          // The Contractor ID and details
+          id: item.id,
+          name: item.name || "N/A",
+          phone: item.phone || "",
+          email: item.email || "",
+          workType: item.workTypes?.join(", ") || "",
+          status: item.status || "Active",
+          type: item.type || "Company",
+
+          // Assignment details (prioritizes current project, falls back to other assignments)
+          start: primaryAssignment ? formatDate(primaryAssignment.startDate) : 'N/A',
+          end: primaryAssignment ? formatDate(primaryAssignment.endDate) : 'N/A',
+          rawStartDate: primaryAssignment?.startDate || null,
+          rawEndDate: primaryAssignment?.endDate || null,
+          contract: primaryAssignment?.contractAmount || 0,
+          budget: primaryAssignment?.contractAmount || 0,
+
+          // Stats
+          workers: item.stats?.totalWorkers || 0,
+          project: primaryAssignment?.project?.name || "Unassigned"
+        };
+      });
       console.log("Mapped subcontractors:", mapped);
       setSubcontractors(mapped);
     } catch (err) {

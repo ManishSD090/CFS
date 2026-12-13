@@ -527,6 +527,14 @@ export const compareWPR = async (req, res) => {
     const hasPermission = await checkWPRPermission(req.user.userId, req.user.companyId, 'PROJECT_READ');
     if (!hasPermission) return res.status(403).json({ success: false, message: 'Permission denied' });
 
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, companyId: req.user.companyId },
+      select: { id: true },
+    });
+    if (!project) {
+      return res.status(404).json({ success: false, message: 'Project not found' });
+    }
+
     const week1 = getWeekDates(week1Date);
     const week2 = getWeekDates(week2Date);
 
@@ -589,10 +597,14 @@ export const createWPR = async (req, res) => {
     }
 
     // 2. Fetch Project info to ensure we have the human-readable Project ID
-    const project = await prisma.project.findUnique({ 
-      where: { id: projectId },
-      select: { projectId: true } 
+
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, companyId: req.user.companyId },
+      select: { projectId: true },
     });
+    if (!project) {
+      return res.status(404).json({ success: false, message: 'Project not found' });
+    }
 
     const wprDate = new Date(weekStartDate);
     
@@ -665,6 +677,14 @@ export const getSavedWPRs = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Project ID is required' });
     }
 
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, companyId: req.user.companyId },
+      select: { id: true },
+    });
+    if (!project) {
+      return res.status(404).json({ success: false, message: 'Project not found' });
+    }
+
     const wprs = await prisma.weeklyProgressReport.findMany({
       where: { projectId },
       orderBy: { weekStartDate: 'desc' },
@@ -694,6 +714,17 @@ export const updateWPR = async (req, res) => {
 
     if (!id) {
       return res.status(400).json({ success: false, message: 'WPR ID is required' });
+    }
+
+    const existingWpr = await prisma.weeklyProgressReport.findFirst({
+      where: {
+        id,
+        project: { companyId: req.user.companyId },
+      },
+      select: { id: true },
+    });
+    if (!existingWpr) {
+      return res.status(404).json({ success: false, message: 'WPR not found' });
     }
 
     const updatedWPR = await prisma.weeklyProgressReport.update({

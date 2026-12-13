@@ -108,6 +108,7 @@ export default function SubcontractorTab({ projectId }) {
               <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Contractor Name</th>
               <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Contractor Type</th>
               <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Work Type</th>
+              <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Assigned Project &amp; Duration</th>
               <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Status</th>
               <th className="text-left text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 py-3 font-sans">Action</th>
             </tr>
@@ -119,6 +120,27 @@ export default function SubcontractorTab({ projectId }) {
                   <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-200 font-sans">{contractor.name}</td>
                   <td className="px-4 py-3 text-slate-500 dark:text-slate-400 font-sans">{contractor.type}</td>
                   <td className="px-4 py-3 text-slate-500 dark:text-slate-400 font-sans">{contractor.workType}</td>
+                  <td className="px-4 py-3 text-slate-500 dark:text-slate-400 font-sans text-xs">
+                    {Array.isArray(contractor.assignedProjects) && contractor.assignedProjects.length > 0 ? (
+                      <div className="space-y-1">
+                        {contractor.assignedProjects.map((a) => (
+                          <div key={a.id} className="flex flex-col">
+                            <span className="font-medium text-slate-700 dark:text-slate-200">
+                              {a.projectName}
+                              {a.projectId === projectId && (
+                                <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400">
+                                  This Project
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-slate-400">{a.start} – {a.end}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-slate-400 italic">Unassigned</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 font-sans">
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${contractor.status === 'Active' ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400' : 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400'}`}>
                       {contractor.status}
@@ -142,7 +164,7 @@ export default function SubcontractorTab({ projectId }) {
               ))
             ) : (
               <tr>
-                <td colSpan="5" className="px-4 py-8 text-center text-slate-400 text-sm font-sans">No sub-contractors found.</td>
+                <td colSpan="6" className="px-4 py-8 text-center text-slate-400 text-sm font-sans">No sub-contractors found.</td>
               </tr>
             )}
           </tbody>

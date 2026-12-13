@@ -1410,12 +1410,44 @@ export const markAsReceived = async (req, res) => {
         companyId: req.user.companyId,
         status: { in: ['ORDERED', 'PARTIALLY_RECEIVED'] },
       },
+      include: {
+        items: {
+          select: {
+            id: true,
+            materialId: true,
+            receivedQuantity: true,
+          },
+        },
+        receipts: {
+          select: {
+            id: true,
+            inspectionStatus: true,
+            stockUpdated: true,
+          },
+        },
+      },
     });
 
     if (!po) {
       return res.status(404).json({
         success: false,
         message: 'Purchase order not found or cannot be received',
+      });
+    }
+
+    const hasMaterialItems = (po.items || []).some((item) => item.materialId !== null);
+    const hasPassedGrn =
+      (po.receipts || []).some(
+        (r) =>
+          ['PASSED', 'ACCEPTED'].includes(r.inspectionStatus) ||
+          r.stockUpdated === true
+      ) || (po.items || []).some((item) => (item.receivedQuantity || 0) > 0);
+
+    if (hasMaterialItems && !hasPassedGrn) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Please issue and complete QC on a Goods Receipt Note (GRN) before marking a material PO as received.',
       });
     }
 
@@ -5426,6 +5458,14 @@ export const getPendingPOApprovals = async (req, res) => {
               unit: true,
               unitPrice: true,
               totalPrice: true,
+              budgetCategoryId: true,
+              budgetCategory: {
+                select: {
+                  id: true,
+                  category: true,
+                  subCategory: true,
+                },
+              },
             },
           },
         },

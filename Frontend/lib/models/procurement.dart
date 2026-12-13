@@ -625,6 +625,7 @@ class PurchaseOrderItem {
   final String? qualityStandard; // NEW
   final bool inspectionRequired; // NEW
   final String? budgetCategoryId; // NEW
+  final String? budgetCategoryName;
   final bool isClosed;
   final String? notes;
 
@@ -650,6 +651,7 @@ class PurchaseOrderItem {
     this.qualityStandard,
     this.inspectionRequired = false,
     this.budgetCategoryId,
+    this.budgetCategoryName,
     this.isClosed = false,
     this.notes,
   });
@@ -677,6 +679,11 @@ class PurchaseOrderItem {
       qualityStandard: json['qualityStandard'] as String?,
       inspectionRequired: json['inspectionRequired'] as bool? ?? false,
       budgetCategoryId: json['budgetCategoryId'] as String?,
+      budgetCategoryName: json['budgetCategory'] is Map
+          ? ((json['budgetCategory']['subCategory'] as String?)?.isNotEmpty == true
+              ? '${json['budgetCategory']['category']} - ${json['budgetCategory']['subCategory']}'
+              : json['budgetCategory']['category'] as String?)
+          : null,
       isClosed: json['isClosed'] as bool? ?? false,
       notes: json['notes'] as String?,
     );

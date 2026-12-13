@@ -240,6 +240,27 @@ export const getAllSubcontractors = async (req, res) => {
       prisma.contractor.findMany({
         where,
         include: {
+          projects: {
+            select: {
+              id: true,
+              projectId: true,
+              projectCode: true,
+              title: true,
+              workType: true,
+              startDate: true,
+              endDate: true,
+              status: true,
+              contractAmount: true,
+              project: {
+                select: {
+                  id: true,
+                  name: true,
+                  projectId: true,
+                },
+              },
+            },
+            orderBy: { startDate: 'desc' },
+          },
           _count: {
             select: {
               workers: true,

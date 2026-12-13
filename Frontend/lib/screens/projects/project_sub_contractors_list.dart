@@ -2,6 +2,7 @@ import 'dart:async'; // ✅ Added for Timer (Debounce)
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart'; // ✅ Added Dio import for error handling
+import 'package:intl/intl.dart';
 
 import 'package:construction_erp/core/services/app_colors.dart';
 import 'package:construction_erp/models/contractor.dart';
@@ -301,6 +302,11 @@ class _ProjectSubContractorsListState
                   const SizedBox(height: 4),
                   _buildRichText(
                       "Work Type: ", project.workType.name.toUpperCase()),
+                  const SizedBox(height: 4),
+                  _buildRichText(
+                    "Duration: ",
+                    "${DateFormat('dd MMM yyyy').format(project.startDate)} - ${DateFormat('dd MMM yyyy').format(project.endDate)}",
+                  ),
                   const SizedBox(height: 4),
                 ],
               ),

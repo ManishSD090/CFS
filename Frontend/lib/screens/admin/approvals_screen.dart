@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:construction_erp/core/services/app_colors.dart';
+import 'package:construction_erp/models/enums.dart';
+import 'package:construction_erp/models/procurement.dart';
+import 'package:construction_erp/controllers/auth/auth_controller.dart';
+import 'package:construction_erp/controllers/inventory/procurement_controller.dart';
+import 'package:construction_erp/screens/inventory/purchase_order_details_screen.dart';
 import 'package:construction_erp/screens/timeline/timeline_approval_details.dart';
 import 'package:construction_erp/controllers/approval/approval_controller.dart';
 
@@ -47,11 +52,27 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final user = ref.watch(authControllerProvider).valueOrNull;
+    final canApprovePO = user != null &&
+        (user.userType == UserType.companyAdmin ||
+            user.userType == UserType.superAdmin ||
+            (user.permissions ?? []).contains('PO_APPROVE') ||
+            (user.permissions ?? []).contains('ALL_ACCESS'));
+
+    final effectiveTab = (!canApprovePO && _selectedTab == 2) ? 0 : _selectedTab;
+
     final pendingTimelinesAsync = ref.watch(pendingTimelinesProvider);
     final historyTimelinesAsync = ref.watch(historyTimelinesProvider);
 
     final pendingBudgetsAsync = ref.watch(pendingBudgetsProvider);
     final historyBudgetsAsync = ref.watch(historyBudgetsProvider);
+
+    final pendingPOsAsync = canApprovePO
+        ? ref.watch(pendingPOApprovalsProvider(null))
+        : const AsyncValue<List<PurchaseOrder>>.data([]);
+    final historyPOsAsync = canApprovePO
+        ? ref.watch(poApprovalHistoryProvider)
+        : const AsyncValue<List<PurchaseOrder>>.data([]);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -83,6 +104,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                     children: [
                       _buildTabButton("Budget", 0),
                       _buildTabButton("Timeline", 1),
+                      if (canApprovePO) _buildTabButton("Purchase Orders", 2),
                     ],
                   ),
                 ),
@@ -148,11 +170,13 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
           Expanded(
             child: Container(
               color: Colors.grey[50],
-              child: _selectedTab == 1
-                  ? _buildCombinedTimelineView(
-                      pendingTimelinesAsync, historyTimelinesAsync)
-                  : _buildCombinedBudgetView(
-                      pendingBudgetsAsync, historyBudgetsAsync),
+              child: effectiveTab == 2
+                  ? _buildCombinedPOView(pendingPOsAsync, historyPOsAsync)
+                  : effectiveTab == 1
+                      ? _buildCombinedTimelineView(
+                          pendingTimelinesAsync, historyTimelinesAsync)
+                      : _buildCombinedBudgetView(
+                          pendingBudgetsAsync, historyBudgetsAsync),
             ),
           ),
         ],
@@ -666,5 +690,338 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
         ],
       ),
     );
+  }
+
+  // ==========================================
+  // PURCHASE ORDERS UI
+  // ==========================================
+
+  Widget _buildCombinedPOView(
+      AsyncValue<List<PurchaseOrder>> pendingAsync,
+      AsyncValue<List<PurchaseOrder>> historyAsync) {
+    final query = _searchController.text.trim().toLowerCase();
+
+    return RefreshIndicator(
+      color: AppColors.primaryBlue,
+      onRefresh: () async {
+        await Future.wait([
+          ref.refresh(pendingPOApprovalsProvider(null).future),
+          ref.refresh(poApprovalHistoryProvider.future),
+        ]);
+      },
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("Pending Approvals",
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87)),
+            const SizedBox(height: 12),
+            pendingAsync.when(
+              loading: () => const Center(
+                  child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator())),
+              error: (err, _) =>
+                  Text("Error: $err", style: const TextStyle(color: Colors.red)),
+              data: (items) {
+                final filtered = items.where((po) {
+                  if (query.isEmpty) return true;
+                  return po.poNumber.toLowerCase().contains(query) ||
+                      po.supplierName.toLowerCase().contains(query) ||
+                      po.title.toLowerCase().contains(query);
+                }).toList();
+
+                if (filtered.isEmpty) {
+                  return const Center(
+                      child: Padding(
+                          padding: EdgeInsets.all(20.0),
+                          child: Text("No pending PO approvals",
+                              style: TextStyle(
+                                  color: Colors.grey,
+                                  fontStyle: FontStyle.italic))));
+                }
+
+                return ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) =>
+                      _buildPOApprovalCard(filtered[index], isPending: true),
+                );
+              },
+            ),
+            const SizedBox(height: 25),
+            const Text("Approval History",
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87)),
+            const SizedBox(height: 12),
+            historyAsync.when(
+              loading: () => const Center(
+                  child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator())),
+              error: (err, _) =>
+                  Text("Error: $err", style: const TextStyle(color: Colors.red)),
+              data: (items) {
+                final filtered = items.where((po) {
+                  if (po.status == 'APPROVED' && !_filterApproved) return false;
+                  if (po.status == 'REJECTED' && !_filterRejected) return false;
+                  if (query.isEmpty) return true;
+                  return po.poNumber.toLowerCase().contains(query) ||
+                      po.supplierName.toLowerCase().contains(query) ||
+                      po.title.toLowerCase().contains(query);
+                }).toList();
+
+                if (filtered.isEmpty) {
+                  return const Center(
+                      child: Padding(
+                          padding: EdgeInsets.all(20.0),
+                          child: Text("No PO approval history",
+                              style: TextStyle(
+                                  color: Colors.grey,
+                                  fontStyle: FontStyle.italic))));
+                }
+
+                return ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) =>
+                      _buildPOApprovalCard(filtered[index], isPending: false),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPOApprovalCard(PurchaseOrder po, {required bool isPending}) {
+    final currencyFormat =
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
+    final budgetCategories = (po.items ?? [])
+        .map((i) => i.budgetCategoryName)
+        .whereType<String>()
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .join(', ');
+    final categoryLabel =
+        budgetCategories.isNotEmpty ? budgetCategories : po.type;
+    final isApproved = po.status == 'APPROVED';
+
+    return InkWell(
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PurchaseOrderDetailsScreen(poId: po.id),
+          ),
+        );
+        ref.invalidate(pendingPOApprovalsProvider(null));
+        ref.invalidate(poApprovalHistoryProvider);
+      },
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.grey.shade200),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    "${po.poNumber} • ${po.title}",
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: Colors.black87),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  currencyFormat.format(po.totalAmount),
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                      color: AppColors.primaryBlue),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              "Vendor: ${po.supplierName}",
+              style: const TextStyle(fontSize: 13, color: Colors.black87),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              "Budget Category: $categoryLabel",
+              style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.primaryBlue.withOpacity(0.85),
+                  fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 10),
+            if (isPending)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _handleRejectPO(po),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: const BorderSide(color: Colors.red),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
+                      minimumSize: const Size(0, 32),
+                    ),
+                    child: const Text("Reject", style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 10),
+                  ElevatedButton(
+                    onPressed: () => _handleApprovePO(po),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF00B48A),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      minimumSize: const Size(0, 32),
+                      elevation: 0,
+                    ),
+                    child:
+                        const Text("Approve", style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              )
+            else
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    DateFormat('dd MMM yyyy').format(po.updatedAt.toLocal()),
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isApproved
+                          ? const Color(0xFF009688)
+                          : const Color(0xFFEF5350),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      isApproved ? 'Approved' : 'Rejected',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleApprovePO(PurchaseOrder po) async {
+    try {
+      await ref.read(procurementControllerProvider.notifier).approvePO(po.id);
+      ref.invalidate(pendingPOApprovalsProvider(null));
+      ref.invalidate(poApprovalHistoryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text("${po.poNumber} approved"),
+              backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text("Failed to approve: $e"),
+              backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleRejectPO(PurchaseOrder po) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("Reject ${po.poNumber}"),
+        content: TextField(
+          controller: reasonCtrl,
+          decoration: const InputDecoration(
+            hintText: "Enter rejection reason...",
+            border: OutlineInputBorder(),
+          ),
+          maxLines: 2,
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text("Cancel")),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text("Reject", style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      final reason = reasonCtrl.text.trim();
+      if (reason.isEmpty) return;
+      try {
+        await ref
+            .read(procurementControllerProvider.notifier)
+            .rejectPO(po.id, rejectionReason: reason);
+        ref.invalidate(pendingPOApprovalsProvider(null));
+        ref.invalidate(poApprovalHistoryProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text("${po.poNumber} rejected"),
+                backgroundColor: Colors.orange),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text("Failed to reject: $e"),
+                backgroundColor: Colors.red),
+          );
+        }
+      }
+    }
   }
 }

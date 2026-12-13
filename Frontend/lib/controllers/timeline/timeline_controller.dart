@@ -177,6 +177,9 @@ class TimelineController extends AsyncNotifier<TimelineState> {
 
   /// POST /timelines
   Future<void> createTimeline(Map<String, dynamic> payload) async {
+    if (payload['projectId'] != null) {
+      _currentProjectId = payload['projectId'].toString();
+    }
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
       await _dioClient.dio.post(_basePath, data: payload);
