@@ -31,6 +31,7 @@ class _CreateRoleScreenState extends ConsumerState<CreateRoleScreen> {
     'CONTRACTOR_MANAGEMENT',
     'INVOICE_MANAGEMENT',
     'PAYROLL_MANAGEMENT',
+    'PO_MANAGEMENT',
     'REPORTS',
     'SETTINGS_MANAGEMENT',
   ];
@@ -58,6 +59,7 @@ class _CreateRoleScreenState extends ConsumerState<CreateRoleScreen> {
       'CONTRACTOR_MANAGEMENT': 'CONTRACTOR',
       'INVOICE_MANAGEMENT': 'INVOICE',
       'PAYROLL_MANAGEMENT': 'PAYROLL',
+      'PO_MANAGEMENT': 'PO',
       'REPORTS': 'REPORTS',
       'SETTINGS_MANAGEMENT': 'SETTINGS',
     };

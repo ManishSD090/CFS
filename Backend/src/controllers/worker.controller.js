@@ -1791,6 +1791,83 @@ export const bulkMarkWorkerAttendance = async (req, res) => {
   }
 };
 
+export const updateWorkerAttendance = async (req, res) => {
+  try {
+    const userId = getUserIdFromRequest(req);
+    const companyId = getCompanyIdFromRequest(req);
+    const { id } = req.params;
+    const { status, shiftTypeId, shiftMultiplier, wageRate, notes } = req.body;
+
+    if (!userId || !companyId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required.',
+      });
+    }
+
+    const hasPermission = await checkWorkerPermission(
+      userId,
+      companyId,
+      'WORKER_ATTENDANCE_BULK_MARK'
+    );
+    if (!hasPermission) {
+      return res.status(403).json({
+        success: false,
+        message: 'Permission denied.',
+      });
+    }
+
+    const existing = await prisma.workerAttendance.findFirst({
+      where: {
+        id,
+        project: { companyId },
+      },
+    });
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: 'Worker attendance record not found.',
+      });
+    }
+
+    const nextStatus = status === 'ABSENT' ? 'ABSENT' : 'PRESENT';
+    const nextRate =
+      wageRate !== undefined ? parseFloat(wageRate) : (existing.wageRate || 0);
+    const nextMult =
+      nextStatus === 'PRESENT'
+        ? (shiftMultiplier !== undefined
+            ? parseFloat(shiftMultiplier)
+            : (existing.shiftMultiplier || 1.0))
+        : 0;
+    const nextTotalPayable =
+      nextStatus === 'PRESENT' ? parseFloat((nextRate * nextMult).toFixed(2)) : 0;
+
+    const updated = await prisma.workerAttendance.update({
+      where: { id },
+      data: {
+        status: nextStatus,
+        wageRate: nextRate,
+        shiftMultiplier: nextMult,
+        totalPayable: nextTotalPayable,
+        ...(shiftTypeId !== undefined && { shiftTypeId: shiftTypeId || null }),
+        ...(notes !== undefined && { checkInNotes: notes }),
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Worker attendance updated successfully',
+      data: updated,
+    });
+  } catch (error) {
+    console.error('Update worker attendance error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update worker attendance',
+    });
+  }
+};
+
 // Keep getWorkerAttendance as is - it already works for date-based queries
 export const getWorkerAttendance = async (req, res) => {
   try {

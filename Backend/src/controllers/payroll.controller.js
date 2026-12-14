@@ -112,8 +112,6 @@ export const calculatePayroll = async (req, res) => {
         lte: endDate,
       },
       status: 'PRESENT',
-      checkInTime: { not: null },
-      checkOutTime: { not: null },
     };
 
     if (projectId) {
@@ -949,7 +947,6 @@ export const getDailyPayrollSummary = async (req, res) => {
           lt: nextDay,
         },
         status: 'PRESENT',
-        checkInTime: { not: null },
       },
       include: {
         siteStaff: {

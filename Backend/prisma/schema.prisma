@@ -178,6 +178,7 @@ model User {
   contractorReviews                               ContractorReview[]         @relation("ReviewCreator")
   dprPhotos                                       DPRPhoto[]
   approvedDPRs                                    DailyProgressReport[]      @relation("DPRApprover")
+  rejectedDPRs                                    DailyProgressReport[]      @relation("DPRRejector")
   preparedDPRs                                    DailyProgressReport[]      @relation("DPRPreparer")
   documentsUploaded                               Document[]
   assignedEquipment                               Equipment[]                @relation("EquipmentUser")
@@ -661,6 +662,7 @@ model Task {
   attachments              TaskAttachment[]
   comments                 TaskComment[]
   timelineTasks            TimelineTask[]
+  dprProgress              DPRTaskProgress[]
 
   @@index([projectId])
 }
@@ -740,7 +742,11 @@ model DailyProgressReport {
   attendanceCount      Int?                  @default(0)
   workersPresent       Int?                  @default(0)
   staffPresent         Int?                  @default(0)
-  status               TaskStatus            @default(TODO)
+  status               DPRStatus             @default(PENDING_APPROVAL)
+  hindrances           Json?
+  rejectionReason      String?
+  rejectedAt           DateTime?
+  rejectedById         String?
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
   budgetUsed           Float?                @default(0)
@@ -754,13 +760,32 @@ model DailyProgressReport {
   nextDayEquipment     Json?
   photos               DPRPhoto[]
   approvedBy           User?                 @relation("DPRApprover", fields: [approvedById], references: [id])
+  rejectedBy           User?                 @relation("DPRRejector", fields: [rejectedById], references: [id])
   preparedBy           User                  @relation("DPRPreparer", fields: [preparedById], references: [id])
   project              Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   materialConsumptions MaterialConsumption[]
+  taskProgress         DPRTaskProgress[]
   attendances          WorkerAttendance[]    @relation("DailyProgressReportToWorkerAttendance")
 
   @@unique([projectId, date])
   @@index([projectId])
+}
+
+model DPRTaskProgress {
+  id                String              @id @default(uuid())
+  dprId             String
+  taskId            String?
+  boqItemName       String?
+  quantityCompleted Float               @default(0)
+  unit              String?
+  notes             String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  dpr               DailyProgressReport @relation(fields: [dprId], references: [id], onDelete: Cascade)
+  task              Task?               @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([dprId])
+  @@index([taskId])
 }
 
 model DPRPhoto {
@@ -963,6 +988,7 @@ model MaterialConsumption {
   remarks      String?
   ratePerUnit  Float                @default(0)
   totalCost    Float                @default(0)
+  status       String               @default("PENDING")
   dprId        String?
   consumedById String
   consumedAt   DateTime             @default(now())
@@ -2788,6 +2814,13 @@ enum TaskStatus {
   REVIEW
   COMPLETED
   BLOCKED
+}
+
+enum DPRStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
 }
 
 enum AttendanceStatus {

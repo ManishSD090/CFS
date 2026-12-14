@@ -337,6 +337,8 @@ class DailyProgressReport {
   final DateTime? approvedAt;
 
   final TaskStatus status;
+  final String? rawStatus;
+  final String? rejectionReason;
   final DateTime createdAt;
   final DateTime updatedAt;
   
@@ -401,6 +403,8 @@ class DailyProgressReport {
     this.approvedBy,
     this.approvedAt,
     required this.status,
+    this.rawStatus,
+    this.rejectionReason,
     required this.createdAt,
     required this.updatedAt,
     this.photos = const [],
@@ -505,6 +509,8 @@ class DailyProgressReport {
       approvedAt: json['approvedAt'] != null ? DateTime.parse(json['approvedAt']) : null,
       
       status: _parseTaskStatus(json['status'] as String?),
+      rawStatus: json['status'] as String?,
+      rejectionReason: json['rejectionReason'] as String?,
       
       createdAt: DateTime.parse(json['createdAt']),
       updatedAt: DateTime.parse(json['updatedAt']),
@@ -546,8 +552,12 @@ class DailyProgressReport {
 
   static TaskStatus _parseTaskStatus(String? status) {
     if (status == null) return TaskStatus.values.first;
+    final upper = status.toUpperCase();
+    if (upper == 'APPROVED') return TaskStatus.completed;
+    if (upper == 'PENDING_APPROVAL' || upper == 'DRAFT') return TaskStatus.todo;
+    if (upper == 'REJECTED') return TaskStatus.blocked;
     return TaskStatus.values.firstWhere(
-      (e) => e.name.toUpperCase() == status.toUpperCase(),
+      (e) => e.name.toUpperCase() == upper,
       orElse: () => TaskStatus.values.first,
     );
   }

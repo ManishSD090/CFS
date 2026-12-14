@@ -305,11 +305,14 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
         height: 54,
         child: ElevatedButton(
           // 🔥 FIX: Pass the dynamic project.id here!
-          onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                  builder: (context) =>
-                      MarkAttendanceScreen(projectId: project.id))),
+          onPressed: () async {
+            await Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (context) =>
+                        MarkAttendanceScreen(projectId: project.id)));
+            _fetchProjectStats();
+          },
           style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF0D6EFD),
               shape: RoundedRectangleBorder(
@@ -700,11 +703,14 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
                 style:
                     const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             InkWell(
-                onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (context) =>
-                            PayrollDetailsScreen(projectId: project.id))),
+                onTap: () async {
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (context) =>
+                              PayrollDetailsScreen(projectId: project.id)));
+                  _fetchProjectStats();
+                },
                 child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -856,8 +862,8 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
         (_projectStats?['milestonesList'] as List<dynamic>?) ?? [];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Text("Milestones",
+      const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text("Milestones",
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       ]),
       const SizedBox(height: 8),
@@ -887,6 +893,7 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
         }),
     ]);
   }
+
   Widget _milestoneItem(String t, String d, bool c) => Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),

@@ -13,7 +13,7 @@ export const updateShiftTypeSchema = createShiftTypeSchema.partial();
 // Labour Rate Validation
 export const createLabourRateSchema = z.object({
   workerType: z.enum(['SITE_STAFF', 'SUBCONTRACTOR']),
-  workerId: z.string().min(1, 'Worker ID is required'),
+  workerId: z.string().optional().nullable(),
   rate: z.number().positive('Rate must be positive'),
   effectiveFrom: z.string().min(1, 'Effective from date is required'),
   reason: z.string().max(200).optional(),

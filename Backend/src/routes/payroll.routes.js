@@ -1,5 +1,6 @@
 // src/routes/payroll.routes.js
 import express from 'express';
+import { authenticate } from '../middleware/auth.middleware.js';
 import { validate } from '../validations/index.js';
 import {
   createShiftType,
@@ -37,6 +38,8 @@ import {
 } from '../validations/payroll.validations.js';
 
 const router = express.Router();
+
+router.use(authenticate);
 
 // ==================== Shift Type Routes ====================
 router.post('/shift-types', validate(createShiftTypeSchema), createShiftType);

@@ -463,7 +463,7 @@ class DPRDetailsScreen extends ConsumerWidget {
  Widget _bottomApproveBar(BuildContext context, WidgetRef ref) {
     final status = dpr.status.name.toUpperCase();
     final isApproved = status == "APPROVED" || status == "COMPLETED";
-    final isPending = status == "REVIEW"; // Already in the inspection queue
+    final isPending = status == "PENDING_APPROVAL" || status == "REVIEW"; // Already in the inspection queue
 
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -473,10 +473,9 @@ class DPRDetailsScreen extends ConsumerWidget {
         child: ElevatedButton(
           onPressed: (isApproved || isPending) ? null : () async {
             try {
-              // 🚨 FIXED: Changed from sendForApproval to approveDPR
               await ref.read(dprControllerProvider.notifier).approveDPR(
                 dpr.id,
-                status: 'REVIEW', 
+                status: 'PENDING_APPROVAL',
               );
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(

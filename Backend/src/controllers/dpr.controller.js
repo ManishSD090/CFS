@@ -287,6 +287,57 @@ const consumeMaterialFromDPRLogic = async ({
   });
 };
 
+// Stage material consumption without deducting live inventory until DPR approval
+const stageMaterialConsumption = async ({
+  dprId,
+  materialId,
+  quantity,
+  unit,
+  remarks,
+  userId,
+  projectId,
+}) => {
+  const material = await prisma.material.findUnique({
+    where: { id: materialId },
+  });
+
+  if (!material) {
+    throw new Error('Material not found');
+  }
+
+  const inventory = await prisma.inventory.findFirst({
+    where: {
+      materialId,
+      projectId,
+      location: 'PROJECT',
+    },
+  });
+
+  if (!inventory || inventory.quantityAvailable < quantity) {
+    throw new Error(
+      `Insufficient stock for ${material.name}. Available: ${inventory?.quantityAvailable || 0} ${material.unit}`
+    );
+  }
+
+  const estRate = inventory.averageRate || material.unitPrice || 0;
+  const estCost = quantity * estRate;
+
+  return await prisma.materialConsumption.create({
+    data: {
+      materialId,
+      projectId,
+      quantity,
+      unit: unit || material.unit,
+      remarks: remarks || 'Staged in DPR (pending approval)',
+      consumedById: userId,
+      ratePerUnit: estRate,
+      totalCost: estCost,
+      status: 'PENDING',
+      dprId,
+    },
+  });
+};
+
 // Helper to send notifications
 const sendDPRNotifications = async (project, dpr, userId) => {
   try {
@@ -442,6 +493,9 @@ export const createDPR = async (req, res) => {
       subcontractorDetails = {},
       nextDayPlanning = {},
       materialsConsumed = [],
+      taskProgress = [],
+      hindrances = null,
+      status = 'PENDING_APPROVAL',
       photos = [],
       documents = [],
     } = req.body;
@@ -525,27 +579,29 @@ export const createDPR = async (req, res) => {
     // Calculate labor summary with wage breakdown
     const laborSummary = calculateLaborSummary(attendances);
 
-    // ===== Process material consumption =====
+    // ===== Stage material consumption (validate stock, hold deduction until approval) =====
     const processedMaterials = [];
     let totalMaterialsCost = 0;
 
     for (const material of materialsConsumed) {
       if (material.materialId && material.quantity) {
         try {
-          const consumption = await consumeMaterialFromDPRLogic({
-            dprId: null, // Will be set after DPR creation
+          const staged = await stageMaterialConsumption({
+            dprId: null, // Linked right after DPR creation
             materialId: material.materialId,
             quantity: material.quantity,
             unit: material.unit,
-            remarks: material.remarks || 'Consumed in DPR',
+            remarks: material.remarks || 'Staged in DPR (pending approval)',
             userId: req.user.userId,
             projectId,
           });
-          processedMaterials.push(consumption);
-          totalMaterialsCost += consumption.totalCost || 0;
+          processedMaterials.push(staged);
+          totalMaterialsCost += staged.totalCost || 0;
         } catch (error) {
-          console.error('Error consuming material:', error);
-          // Continue with other materials, don't fail the whole DPR
+          return res.status(400).json({
+            success: false,
+            message: error.message || 'Insufficient material stock',
+          });
         }
       }
     }
@@ -633,7 +689,19 @@ export const createDPR = async (req, res) => {
         nextDayMaterials: nextDayPlanning.materials,
         nextDayEquipment: nextDayPlanning.equipment,
 
-        status: 'TODO',
+        hindrances: hindrances || undefined,
+        status: status === 'DRAFT' ? 'DRAFT' : 'PENDING_APPROVAL',
+        ...(Array.isArray(taskProgress) && taskProgress.length > 0 && {
+          taskProgress: {
+            create: taskProgress.map((tp) => ({
+              taskId: tp.taskId || null,
+              boqItemName: tp.boqItemName || null,
+              quantityCompleted: tp.quantityCompleted || 0,
+              unit: tp.unit || null,
+              notes: tp.notes || null,
+            })),
+          },
+        }),
       },
     });
 
@@ -1165,7 +1233,10 @@ export const updateDPR = async (req, res) => {
       qualityChecks,
       issuesFound,
       nextDayPlan,
-      // You can add other valid schema fields here if needed in the future
+      hindrances,
+      taskProgress,
+      materialsConsumed,
+      status,
     } = req.body;
 
     // Check DPR_UPDATE permission
@@ -1215,14 +1286,14 @@ export const updateDPR = async (req, res) => {
     }
 
     // Check if DPR is already approved
-    if (dpr.status === 'COMPLETED' && dpr.approvedById) {
+    if (dpr.status === 'APPROVED') {
       return res.status(400).json({
         success: false,
         message: 'Cannot update an approved DPR',
       });
     }
 
-    // 🚨 Build the safe update object
+    // Build safe update object
     const validUpdates = {
       weather,
       workDescription,
@@ -1233,19 +1304,76 @@ export const updateDPR = async (req, res) => {
       qualityChecks,
       issuesFound,
       nextDayPlan,
+      hindrances,
     };
 
-    // Remove any undefined/null values so we don't accidentally overwrite existing data with null
-    Object.keys(validUpdates).forEach(key => {
+    if (status && ['DRAFT', 'PENDING_APPROVAL'].includes(status)) {
+      validUpdates.status = status;
+      if (status === 'PENDING_APPROVAL') {
+        validUpdates.rejectionReason = null;
+        validUpdates.rejectedAt = null;
+        validUpdates.rejectedById = null;
+      }
+    } else if (dpr.status === 'REJECTED') {
+      // Resubmitting a rejected DPR moves it back to PENDING_APPROVAL
+      validUpdates.status = 'PENDING_APPROVAL';
+      validUpdates.rejectionReason = null;
+      validUpdates.rejectedAt = null;
+      validUpdates.rejectedById = null;
+    }
+
+    // Remove undefined values
+    Object.keys(validUpdates).forEach((key) => {
       if (validUpdates[key] === undefined) {
         delete validUpdates[key];
       }
     });
 
-    // Final Prisma Update using ONLY the safe, valid fields
+    // If new staged materials are provided, replace pending staged rows
+    if (Array.isArray(materialsConsumed)) {
+      await prisma.materialConsumption.deleteMany({
+        where: { dprId: id, status: 'PENDING' },
+      });
+      let newMatCost = 0;
+      for (const material of materialsConsumed) {
+        if (material.materialId && material.quantity) {
+          const staged = await stageMaterialConsumption({
+            dprId: id,
+            materialId: material.materialId,
+            quantity: material.quantity,
+            unit: material.unit,
+            remarks: material.remarks || 'Staged in DPR (pending approval)',
+            userId: req.user.userId,
+            projectId: dpr.projectId,
+          });
+          newMatCost += staged.totalCost || 0;
+        }
+      }
+      validUpdates.materialsCost = newMatCost;
+      validUpdates.budgetUsed =
+        newMatCost + (dpr.laborCost || 0) + (dpr.equipmentCost || 0);
+    }
+
+    if (Array.isArray(taskProgress)) {
+      await prisma.dPRTaskProgress.deleteMany({ where: { dprId: id } });
+      validUpdates.taskProgress = {
+        create: taskProgress.map((tp) => ({
+          taskId: tp.taskId || null,
+          boqItemName: tp.boqItemName || null,
+          quantityCompleted: tp.quantityCompleted || 0,
+          unit: tp.unit || null,
+          notes: tp.notes || null,
+        })),
+      };
+    }
+
     const updatedDPR = await prisma.dailyProgressReport.update({
       where: { id },
       data: validUpdates,
+      include: {
+        taskProgress: true,
+        materialConsumptions: true,
+      },
     });
 
     // Log activity
@@ -1322,22 +1450,6 @@ export const deleteDPR = async (req, res) => {
       });
     }
 
-    // Check if user can delete this DPR
-    // Only DPR preparer or admin can delete
-    const isDPRPreparer = dpr.preparedById === req.user.userId;
-
-    if (
-      req.user.userType !== 'COMPANY_ADMIN' &&
-      req.user.userType !== 'SUPER_ADMIN'
-    ) {
-      if (!isDPRPreparer) {
-        return res.status(403).json({
-          success: false,
-          message: 'You can only delete DPRs you prepared',
-        });
-      }
-    }
-
     // Start transaction to delete related records
     await prisma.$transaction(async (tx) => {
       // Delete DPR photos
@@ -1345,9 +1457,20 @@ export const deleteDPR = async (req, res) => {
         where: { dprId: id },
       });
 
+      // Delete DPR task progress
+      await tx.dPRTaskProgress.deleteMany({
+        where: { dprId: id },
+      });
+
       // Delete material consumptions (but don't revert stock - handled by inventory system)
       await tx.materialConsumption.deleteMany({
         where: { dprId: id },
+      });
+
+      // Disconnect M2M worker attendances before deleting DPR
+      await tx.dailyProgressReport.update({
+        where: { id },
+        data: { attendances: { set: [] } },
       });
 
       // Delete DPR
@@ -1436,23 +1559,60 @@ export const approveDPR = async (req, res) => {
     }
 
     // Check if DPR can be approved
-    if (dpr.status === 'COMPLETED') {
+    if (dpr.status === 'APPROVED') {
       return res.status(400).json({
         success: false,
         message: 'DPR is already approved',
       });
     }
 
-    // Update DPR status
-    const updateData = {
-      status: status || 'COMPLETED',
-      approvedById: req.user.userId,
-      approvedAt: new Date(),
-    };
+    const targetStatus =
+      status === 'COMPLETED' || !status ? 'APPROVED' : status;
+
+    // Deduct staged materials on approval
+    let actualMaterialsCost = dpr.materialsCost || 0;
+    if (targetStatus === 'APPROVED') {
+      const pendingConsumptions = await prisma.materialConsumption.findMany({
+        where: { dprId: id, status: 'PENDING' },
+      });
+
+      if (pendingConsumptions.length > 0) {
+        let deductedCost = 0;
+        for (const pending of pendingConsumptions) {
+          const deducted = await consumeMaterialFromDPRLogic({
+            dprId: id,
+            materialId: pending.materialId,
+            quantity: pending.quantity,
+            unit: pending.unit,
+            remarks: pending.remarks,
+            userId: req.user.userId,
+            projectId: dpr.projectId,
+          });
+          // Mark the newly created consumption as DEDUCTED and remove the pending placeholder
+          await prisma.materialConsumption.update({
+            where: { id: deducted.id },
+            data: { status: 'DEDUCTED' },
+          });
+          await prisma.materialConsumption.delete({
+            where: { id: pending.id },
+          });
+          deductedCost += deducted.totalCost || 0;
+        }
+        actualMaterialsCost = deductedCost;
+      }
+    }
 
     const updatedDPR = await prisma.dailyProgressReport.update({
       where: { id },
-      data: updateData,
+      data: {
+        status: targetStatus,
+        approvedById: req.user.userId,
+        approvedAt: new Date(),
+        materialsCost: actualMaterialsCost,
+        budgetUsed:
+          actualMaterialsCost + (dpr.laborCost || 0) + (dpr.equipmentCost || 0),
+        rejectionReason: null,
+      },
     });
 
     // ===== UPDATE PROJECT PROGRESS BASED ON COMPLETED TASKS =====
@@ -1545,6 +1705,95 @@ export const approveDPR = async (req, res) => {
 };
 
 // Get DPR Statistics (UPDATED with budget and attendance)
+export const rejectDPR = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { rejectionReason } = req.body;
+
+    const hasPermission = await checkDPRPermission(
+      req.user.userId,
+      req.user.companyId,
+      'DPR_APPROVE'
+    );
+
+    if (!hasPermission) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to reject DPRs',
+      });
+    }
+
+    const dpr = await prisma.dailyProgressReport.findFirst({
+      where: {
+        id,
+        project: { companyId: req.user.companyId },
+      },
+    });
+
+    if (!dpr) {
+      return res.status(404).json({
+        success: false,
+        message: 'DPR not found',
+      });
+    }
+
+    if (dpr.status === 'APPROVED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot reject an already approved DPR',
+      });
+    }
+
+    const updatedDPR = await prisma.dailyProgressReport.update({
+      where: { id },
+      data: {
+        status: 'REJECTED',
+        rejectionReason,
+        rejectedById: req.user.userId,
+        rejectedAt: new Date(),
+      },
+    });
+
+    if (dpr.preparedById && dpr.preparedById !== req.user.userId) {
+      await prisma.notification.create({
+        data: {
+          userId: dpr.preparedById,
+          title: 'DPR Rejected',
+          message: `DPR ${dpr.reportNo} was rejected: ${rejectionReason}`,
+          type: 'DPR',
+          relatedId: dpr.id,
+        },
+      });
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        action: 'DPR_REJECTED',
+        entityType: 'DAILY_PROGRESS_REPORT',
+        entityId: id,
+        oldData: { status: dpr.status },
+        newData: { status: 'REJECTED', rejectionReason },
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'DPR rejected',
+      data: updatedDPR,
+    });
+  } catch (error) {
+    console.error('Reject DPR error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to reject DPR',
+    });
+  }
+};
+
 export const getDPRStatistics = async (req, res) => {
   try {
     const { projectId, startDate, endDate } = req.query;

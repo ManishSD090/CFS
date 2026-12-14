@@ -751,3 +751,54 @@ export const updateWPR = async (req, res) => {
     });
   }
 };
+
+export const deleteWPR = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'WPR ID is required' });
+    }
+
+    const hasPermission = await checkWPRPermission(
+      req.user.userId,
+      req.user.companyId,
+      'DPR_DELETE'
+    );
+    const isAdmin =
+      req.user.userType === 'COMPANY_ADMIN' ||
+      req.user.userType === 'SUPER_ADMIN';
+
+    const existingWpr = await prisma.weeklyProgressReport.findFirst({
+      where: {
+        id,
+        project: { companyId: req.user.companyId },
+      },
+      select: { id: true, preparedById: true },
+    });
+
+    if (!existingWpr) {
+      return res.status(404).json({ success: false, message: 'WPR not found' });
+    }
+
+    if (!isAdmin && !hasPermission && existingWpr.preparedById !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to delete this WPR',
+      });
+    }
+
+    await prisma.weeklyProgressReport.delete({ where: { id } });
+
+    res.status(200).json({
+      success: true,
+      message: 'WPR deleted successfully',
+    });
+  } catch (error) {
+    console.error('Error deleting WPR:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete WPR',
+      error: error.message,
+    });
+  }
+};

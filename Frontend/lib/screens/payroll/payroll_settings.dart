@@ -148,42 +148,72 @@ class _PayrollSettingsScreenState extends ConsumerState<PayrollSettingsScreen> {
   }
 
   Widget _buildLabourRateInput() {
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ..._labourRates.map((rate) {
-          final isSelected = _selectedRateIds.contains(rate['id']);
-          return GestureDetector(
-            onTap: () {
-              setState(() {
-                if (isSelected) {
-                  _selectedRateIds.remove(rate['id']);
-                } else {
-                  _selectedRateIds.add(rate['id']);
-                }
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFF00B69B).withOpacity(0.1) : Colors.transparent,
-                  border: Border.all(color: isSelected ? const Color(0xFF00B69B) : Colors.grey.withOpacity(0.3), width: isSelected ? 2 : 1),
-                  borderRadius: BorderRadius.circular(10)),
-              child: Text("₹${rate['rate']}",
-                  style: TextStyle(
-                      color: const Color(0xFF00B69B),
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-            ),
-          );
-        }),
         GestureDetector(
-            onTap: _showCreateLabourRateDialog,
-            child: const Icon(Icons.add_circle,
-                color: Color(0xFF00B69B), size: 36)),
+          onTap: _showCreateLabourRateDialog,
+          child: const Icon(Icons.add_circle,
+              color: Color(0xFF00B69B), size: 36),
+        ),
+        if (_labourRates.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: _labourRates.map((rate) {
+              final rateId = rate['id']?.toString() ?? '';
+              return Container(
+                padding: const EdgeInsets.only(
+                    left: 14, right: 8, top: 8, bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF00B69B).withOpacity(0.08),
+                  border: Border.all(color: const Color(0xFF00B69B)),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      "₹${rate['rate']}",
+                      style: const TextStyle(
+                        color: Color(0xFF00B69B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () => _deleteSingleRate(rateId),
+                      child: const Icon(
+                        Icons.close,
+                        size: 16,
+                        color: Color(0xFF00B69B),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _deleteSingleRate(String rateId) async {
+    if (rateId.isEmpty) return;
+    setState(() => _isLoading = true);
+    try {
+      await ref.read(payrollControllerProvider).bulkDeleteLabourRates([rateId]);
+      await _loadSettingsData();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   void _confirmBulkDeleteRates() {
@@ -272,42 +302,78 @@ class _PayrollSettingsScreenState extends ConsumerState<PayrollSettingsScreen> {
   }
 
   Widget _buildShiftList() {
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ..._shifts.map((shift) {
-          final isSelected = _selectedShiftIds.contains(shift['id']);
-          return GestureDetector(
-            onTap: () {
-              setState(() {
-                if (isSelected) {
-                  _selectedShiftIds.remove(shift['id']);
-                } else {
-                  _selectedShiftIds.add(shift['id']);
-                }
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                  color: isSelected ? AppColors.primaryBlue.withOpacity(0.1) : Colors.blue.withOpacity(0.05),
-                  border: Border.all(color: isSelected ? AppColors.primaryBlue : AppColors.primaryBlue.withOpacity(0.5), width: isSelected ? 2 : 1),
-                  borderRadius: BorderRadius.circular(10)),
-              child: Text("x${shift['multiplier']}",
-                  style: TextStyle(
-                      color: AppColors.primaryBlue,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-            ),
-          );
-        }),
         GestureDetector(
-            onTap: _showCreateShiftDialog,
-            child: const Icon(Icons.add_circle,
-                color: AppColors.primaryBlue, size: 36)),
+          onTap: _showCreateShiftDialog,
+          child: const Icon(Icons.add_circle,
+              color: AppColors.primaryBlue, size: 36),
+        ),
+        if (_shifts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: _shifts.map((shift) {
+              final shiftId = shift['id']?.toString() ?? '';
+              final label = (shift['name'] != null &&
+                      shift['name'].toString().isNotEmpty &&
+                      shift['name'].toString() != "x${shift['multiplier']}")
+                  ? "${shift['name']} (x${shift['multiplier']})"
+                  : "x${shift['multiplier']}";
+              return Container(
+                padding: const EdgeInsets.only(
+                    left: 14, right: 8, top: 8, bottom: 8),
+                decoration: BoxDecoration(
+                  color: Colors.blue.withOpacity(0.06),
+                  border: Border.all(
+                      color: AppColors.primaryBlue.withOpacity(0.6)),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: AppColors.primaryBlue,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () => _deleteSingleShift(shiftId),
+                      child: const Icon(
+                        Icons.close,
+                        size: 16,
+                        color: AppColors.primaryBlue,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _deleteSingleShift(String shiftId) async {
+    if (shiftId.isEmpty) return;
+    setState(() => _isLoading = true);
+    try {
+      await ref.read(payrollControllerProvider).deleteShiftType(shiftId);
+      await _loadSettingsData();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   void _confirmBulkDeleteShifts() {
@@ -345,15 +411,33 @@ class _PayrollSettingsScreenState extends ConsumerState<PayrollSettingsScreen> {
   }
 
   void _showCreateShiftDialog() {
+    final nameController = TextEditingController();
     final multiplierController = TextEditingController();
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text("Add Multiplier"),
-        content: TextField(
-          controller: multiplierController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(hintText: "e.g. 1.5"),
+        title: const Text("Add Shift"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: "Shift Name",
+                hintText: "e.g. Half Day, Full Day, Overtime",
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: multiplierController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: "Multiplier",
+                hintText: "e.g. 0.5, 1.0, 1.5",
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -362,14 +446,17 @@ class _PayrollSettingsScreenState extends ConsumerState<PayrollSettingsScreen> {
           ElevatedButton(
             onPressed: () async {
               if (multiplierController.text.isNotEmpty) {
-                final mult = double.tryParse(multiplierController.text);
+                final mult = double.tryParse(multiplierController.text.trim());
                 if (mult == null) return;
+                final shiftName = nameController.text.trim().isNotEmpty
+                    ? nameController.text.trim()
+                    : "x$mult";
 
                 Navigator.pop(context);
                 setState(() => _isLoading = true);
                 try {
                   await ref.read(payrollControllerProvider).createShiftType(
-                      name: "x${multiplierController.text}",
+                      name: shiftName,
                       multiplier: mult);
                   await _loadSettingsData();
                 } catch (e) {

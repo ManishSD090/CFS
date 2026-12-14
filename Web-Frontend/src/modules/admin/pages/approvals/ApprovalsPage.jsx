@@ -58,11 +58,19 @@ export default function ApprovalsPage() {
                 className={`px-6 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === "timeline" ? "bg-brand-600 text-white shadow-sm" : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}`}>
                 Timeline
               </button>
+              <button onClick={() => { setActiveTab("po"); setViewMode("MAIN"); }}
+                className={`px-6 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === "po" ? "bg-brand-600 text-white shadow-sm" : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}`}>
+                Purchase Orders
+              </button>
           </div>
 
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                  {activeTab === "budget" ? "Budget List" : "Timeline List"}
+                  {activeTab === "budget"
+                    ? "Budget List"
+                    : activeTab === "timeline"
+                      ? "Timeline List"
+                      : "Purchase Orders List"}
               </h3>
               <div className="flex items-center gap-3 w-full sm:w-auto">
                   <div className="relative flex-1 sm:w-48">
@@ -89,9 +97,13 @@ export default function ApprovalsPage() {
                   filteredApprovals.map((item) => (
                       <div key={item.id || item._id} className="flex items-center justify-between py-5">
                           <div>
-                              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{item.project?.name || item.projectName || "Project Name"}</p>
+                              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                                  {activeTab === "po"
+                                    ? `${item.poNumber || item.displayId} • ${item.title || item.project?.name || "Purchase Order"}`
+                                    : (item.project?.name || item.projectName || "Project Name")}
+                              </p>
                               <p className="text-xs font-medium text-slate-400 mt-0.5">{item.submitterName}</p>
-                              <p className="text-[10px] font-bold text-brand-500 uppercase tracking-wide mt-1">{activeTab}</p>
+                              <p className="text-[10px] font-bold text-brand-500 uppercase tracking-wide mt-1">{activeTab === "po" ? "Purchase Order" : activeTab}</p>
                           </div>
                           <div className="text-right">
                               {viewMode === "MAIN" ? (

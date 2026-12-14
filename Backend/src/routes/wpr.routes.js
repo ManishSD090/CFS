@@ -8,7 +8,8 @@ import {
   compareWPR,
   createWPR,
   getSavedWPRs,
-  updateWPR
+  updateWPR,
+  deleteWPR
 } from '../controllers/wpr.controller.js';
 
 const router = express.Router();
@@ -33,6 +34,9 @@ router.get('/compare', compareWPR);
 
 // Update an existing WPR (for editing a saved draft)
 router.patch('/:id', updateWPR);
+
+// Delete an existing WPR
+router.delete('/:id', deleteWPR);
 
 // Export WPR as PDF (returns data for PDF generation)
 router.get('/export/pdf', exportWPRAsPDF);

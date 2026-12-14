@@ -264,12 +264,12 @@ async function getApprovalsStatsHelper(companyId, userId, userType) {
         .catch(() => 0),
       prisma.expense
         .count({
-          where: { projectId: { in: projectIds }, status: 'TODO' },
+          where: { projectId: { in: projectIds }, status: 'PENDING_APPROVAL' },
         })
         .catch(() => 0),
       prisma.dailyProgressReport
         .count({
-          where: { projectId: { in: projectIds }, status: 'TODO' },
+          where: { projectId: { in: projectIds }, status: 'PENDING_APPROVAL' },
         })
         .catch(() => 0),
       prisma.purchaseOrder
@@ -780,7 +780,7 @@ async function getTotalPendingApprovalsHelper(companyId, projectIds) {
         prisma.expense.count({
           where: {
             projectId: { in: projectIds },
-            status: 'TODO',
+            status: 'PENDING_APPROVAL',
           },
         }),
         prisma.dailyProgressReport.count({

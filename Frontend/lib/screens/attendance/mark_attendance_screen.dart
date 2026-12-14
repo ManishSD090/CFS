@@ -1,8 +1,9 @@
+import 'dart:convert';
 import 'package:construction_erp/controllers/core_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // Only kept to pull the global base rate
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dio/dio.dart';
 import 'package:construction_erp/core/services/app_colors.dart';
 import 'package:construction_erp/controllers/worker/worker_controller.dart';
@@ -10,6 +11,7 @@ import 'package:construction_erp/controllers/payroll/payroll_controller.dart';
 import 'package:construction_erp/controllers/project/project_controller.dart';
 import 'add_worker.dart';
 import 'package:construction_erp/screens/payroll/payroll_details_screen.dart';
+import 'package:construction_erp/screens/payroll/payroll_settings.dart';
 
 class WorkerAttendanceLocal {
   final String id;
@@ -68,6 +70,12 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
   final List<WorkerAttendanceLocal> _workers = [];
   List<Map<String, dynamic>> _dynamicShifts = [];
   List<dynamic> _labourRatePresets = [];
+  List<Map<String, dynamic>> _musterLogs = [];
+  String? _selectedShiftId;
+  double _selectedShiftMultiplier = 1.0;
+  String _selectedShiftLabel = 'Full Day';
+
+  String get _dateKey => DateFormat('yyyy-MM-dd').format(_selectedDate);
 
   final List<String> _statusOptions = [
     'Present',
@@ -121,13 +129,28 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
         _globalDefaultRate = (presets.first['rate'] as num).toDouble();
       }
       _dynamicShifts = shifts
-          .map((e) => {
-                'id': e['id'],
-                'multiplier': (e['multiplier'] as num).toDouble(),
-                'name':
-                    'x${e['multiplier']}', // 🔥 FORCED CLEAN FORMATTING (e.g., x1.0, x0.5)
+          .map((e) {
+                final mult = (e['multiplier'] as num).toDouble();
+                final rawName = e['name']?.toString().trim() ?? '';
+                final displayName =
+                    (rawName.isNotEmpty && rawName != 'x$mult' && rawName != 'x${e['multiplier']}')
+                        ? '$rawName (x$mult)'
+                        : 'x$mult';
+                return {
+                  'id': e['id'],
+                  'multiplier': mult,
+                  'rawName': rawName.isNotEmpty ? rawName : 'x$mult',
+                  'name': displayName,
+                };
               })
           .toList();
+
+      final def = _getDefaultShift();
+      if (_selectedShiftId == null && def != null) {
+        _selectedShiftId = def['id']?.toString();
+        _selectedShiftMultiplier = (def['multiplier'] as num).toDouble();
+        _selectedShiftLabel = def['rawName']?.toString() ?? def['name']?.toString() ?? 'Full Day';
+      }
     });
   }
 
@@ -286,10 +309,21 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
         }
       }
 
-      // Hide Worker submit button if DB says all are marked
-      if (totalSubcontractors > 0 &&
-          workersMarkedCount == totalSubcontractors) {
-        _isWorkersSubmitted = true;
+      // Only mark Workers as finalized for the day if explicitly submitted
+      final prefs = await SharedPreferences.getInstance();
+      final submittedFlag =
+          prefs.getBool('workers_submitted_${widget.projectId}_$_dateKey') ??
+              false;
+      final rawLogs =
+          prefs.getString('muster_logs_${widget.projectId}_$_dateKey');
+      final List<Map<String, dynamic>> parsedLogs = rawLogs != null
+          ? List<Map<String, dynamic>>.from(jsonDecode(rawLogs) as List)
+          : [];
+      if (mounted) {
+        setState(() {
+          _isWorkersSubmitted = submittedFlag;
+          _musterLogs = parsedLogs;
+        });
       }
 
       // ==========================================
@@ -414,6 +448,25 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
         leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white),
             onPressed: () => Navigator.pop(context)),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings_outlined, color: Colors.white),
+            tooltip: 'Payroll Settings',
+            onPressed: () async {
+              final changed = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      PayrollSettingsScreen(projectId: widget.projectId),
+                ),
+              );
+              if (changed == true || mounted) {
+                await _loadGlobalSettings();
+                await _fetchDynamicShifts();
+              }
+            },
+          ),
+        ],
       ),
       body: GestureDetector(
         onTap: () => setState(() => _activeDeleteId = null),
@@ -422,6 +475,8 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
             _buildToggle(),
             _buildSummary(totalPayroll),
             _buildFilterRow(),
+            if (_selectedRole == 'Workers' && _musterLogs.isNotEmpty)
+              _buildMusterLogsCard(),
             _buildListHeader(presentCount, filtered.length),
             Expanded(
               child: _isLoadingRecords
@@ -574,21 +629,96 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text("$present/$total Present",
               style: const TextStyle(
                   fontWeight: FontWeight.bold, color: AppColors.primaryBlue)),
-          // 🔥 Hide the "Add Workers" button if the UI is frozen!
-          if (!isStaffTab && !hideButton)
+          const Spacer(),
+          if (!isStaffTab && !hideButton) ...[
+            SizedBox(
+              width: 145,
+              height: 36,
+              child: _buildHeaderShiftDropdown(hideButton),
+            ),
+            const SizedBox(width: 8),
             GestureDetector(
               onTap: _navigateToAddWorkers,
-              child: const Text("+ Add Workers",
+              child: const Text("+ Add",
                   style: TextStyle(
                       color: AppColors.primaryBlue,
-                      fontWeight: FontWeight.bold)),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13)),
             ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderShiftDropdown(bool isFrozen) {
+    final List<Map<String, dynamic>> shiftOptions = List.from(_dynamicShifts);
+    if (shiftOptions.isEmpty) {
+      shiftOptions.add({
+        'id': 'default_shift_fallback',
+        'multiplier': 1.0,
+        'rawName': 'Full Day',
+        'name': 'Full Day (x1.0)',
+      });
+    }
+
+    final activeId = shiftOptions.any((s) => s['id'] == _selectedShiftId)
+        ? _selectedShiftId
+        : shiftOptions.first['id'];
+
+    return IgnorePointer(
+      ignoring: isFrozen,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: isFrozen ? Colors.grey.shade100 : Colors.white,
+          border: Border.all(
+              color: isFrozen ? Colors.grey.shade300 : Colors.blue.shade200),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: activeId,
+            isExpanded: true,
+            icon: const Icon(Icons.arrow_drop_down,
+                size: 18, color: AppColors.primaryBlue),
+            items: shiftOptions
+                .map((s) => DropdownMenuItem<String>(
+                      value: s['id'].toString(),
+                      child: Text(
+                        s['name'].toString(),
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ))
+                .toList(),
+            onChanged: (val) {
+              if (val == null) return;
+              final shift =
+                  shiftOptions.firstWhere((s) => s['id'].toString() == val);
+              final mult = (shift['multiplier'] as num).toDouble();
+              setState(() {
+                _selectedShiftId = val;
+                _selectedShiftMultiplier = mult;
+                _selectedShiftLabel =
+                    shift['rawName']?.toString() ?? shift['name'].toString();
+                for (var w in _workers) {
+                  if (!w.isManagement && w.status == 'Present') {
+                    w.shiftTypeId = val;
+                    w.shiftMultiplier = mult;
+                  }
+                }
+              });
+            },
+          ),
+        ),
       ),
     );
   }
@@ -653,17 +783,13 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
                 if (!isDeleting) ...[
                   if (!isStaffTab) ...[
                     SizedBox(
-                      width: 65,
+                      width: 72,
                       child: _buildRateDropdown(worker, isFrozen),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
-                        child: _buildShiftDropdown(
-                            worker, isFrozen)), // Passing isFrozen instead
-                    const SizedBox(width: 8),
                   ],
                   SizedBox(
-                      width: 85,
+                      width: 92,
                       child: _buildStatusDropdown(
                           worker, isFrozen)), // Passing isFrozen instead
                 ] else
@@ -857,7 +983,232 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
     );
   }
 
+  Widget _buildMusterLogsCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.blue.shade50.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.blue.shade100),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            "Muster Roll Logs",
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppColors.primaryBlue),
+          ),
+          const SizedBox(height: 8),
+          ..._musterLogs.reversed.take(5).map((log) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.blue.shade100),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "${log['label']} • ${log['presentCount']}/${log['totalCount']} Present",
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.black87),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          "${log['time']} • ₹${log['totalWage']}",
+                          style: TextStyle(
+                              fontSize: 11, color: Colors.grey.shade600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => _showMusterDetailsDialog(log),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 28),
+                    ),
+                    child: const Text(
+                      "View",
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryBlue),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  void _showMusterDetailsDialog(Map<String, dynamic> log) {
+    final entries = List<Map<String, dynamic>>.from(
+        (log['entries'] as List<dynamic>? ?? [])
+            .map((e) => Map<String, dynamic>.from(e as Map)));
+    final presentList =
+        entries.where((e) => e['status'] == 'Present').toList();
+    final absentList = entries.where((e) => e['status'] != 'Present').toList();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("${log['label']}"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "Time: ${log['time']}  •  Total: ₹${log['totalWage']}",
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 12),
+              if (entries.isEmpty)
+                const Text(
+                  "No per-worker snapshot saved for this older log. New muster logs will show Present & Absent workers here.",
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                )
+              else ...[
+                Text(
+                  "Present (${presentList.length})",
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.green),
+              ),
+              const SizedBox(height: 6),
+              if (presentList.isEmpty)
+                const Text("None", style: TextStyle(color: Colors.grey))
+              else
+                ...presentList.map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(e['name']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 13)),
+                          Text(
+                            "₹${((e['wage'] as num?) ?? 0).toStringAsFixed(0)} (x${e['shiftMultiplier']})",
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    )),
+              const Divider(height: 20),
+              Text(
+                "Absent (${absentList.length})",
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.red),
+              ),
+              const SizedBox(height: 6),
+              if (absentList.isEmpty)
+                const Text("None", style: TextStyle(color: Colors.grey))
+              else
+                ...absentList.map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(e['name']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 13)),
+                          Text(
+                            e['status']?.toString() ?? 'Absent',
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.red),
+                          ),
+                        ],
+                      ),
+                    )),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Close"),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSubmitButton(List list) {
+    if (_selectedRole == 'Workers') {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: list.isEmpty || _isSubmitting
+                    ? null
+                    : () => _handleMarkMusterRoll(list),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF00B69B),
+                  side: const BorderSide(color: Color(0xFF00B69B), width: 1.5),
+                  minimumSize: const Size(0, 50),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(30)),
+                ),
+                child: const Text(
+                  "Mark Attendance",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: ElevatedButton(
+                onPressed:
+                    list.isEmpty || _isSubmitting ? null : _submitAttendance,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  minimumSize: const Size(0, 50),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(30)),
+                ),
+                child: _isSubmitting
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2))
+                    : const Text(
+                        "Submit for Day",
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(20),
       child: ElevatedButton(
@@ -880,95 +1231,196 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
     );
   }
 
-  Future<void> _submitAttendance() async {
+  Future<void> _handleMarkMusterRoll(List list) async {
+    final baseLabel = _selectedShiftLabel.trim();
+    final musterLabel = baseLabel.toLowerCase().contains('muster')
+        ? baseLabel
+        : '$baseLabel Muster';
+
+    await _saveWorkersAttendanceToBackend(
+      musterLabel: musterLabel,
+      finalizeDay: false,
+    );
+  }
+
+  Future<void> _saveWorkersAttendanceToBackend({
+    required String musterLabel,
+    required bool finalizeDay,
+  }) async {
     setState(() => _isSubmitting = true);
     try {
       final dio = ref.read(dioClientProvider).dio;
       final String formattedDate =
           DateFormat("yyyy-MM-dd'T'00:00:00").format(_selectedDate);
 
-      if (_selectedRole == 'Workers') {
-        final workerList =
-            _workers.where((w) => !w.isManagement).toList();
-        final toCreate =
-            workerList.where((w) => w.attendanceRecordId == null).toList();
-        final toUpdate =
-            workerList.where((w) => w.attendanceRecordId != null).toList();
+      final workerList = _workers.where((w) => !w.isManagement).toList();
 
-        // 1. UPDATE Workers (PUT)
-        for (var w in toUpdate) {
-          String backendStatus = w.status == 'Present' ? 'PRESENT' : 'ABSENT';
-          final updateData = <String, dynamic>{
-            'status': backendStatus,
-            'date': formattedDate,
-            'projectId': widget.projectId,
+      // Snapshot of THIS muster pass (for the "View" dialog)
+      final passEntries = workerList.map((w) {
+        final isPresentInPass = w.status == 'Present';
+        final passMult = finalizeDay ? w.shiftMultiplier : _selectedShiftMultiplier;
+        final passWage = isPresentInPass ? w.baseRate * passMult : 0.0;
+        return {
+          'id': w.id,
+          'name': w.name,
+          'status': w.status,
+          'baseRate': w.baseRate,
+          'shiftMultiplier': passMult,
+          'wage': passWage,
+        };
+      }).toList();
+
+      // Merge with prior muster passes so a worker present in Half-Day (0.5)
+      // but absent in Full-Day (1.0) retains their 0.5 Half-Day credit.
+      if (!finalizeDay) {
+        for (var w in workerList) {
+          if (w.status == 'Present') {
+            w.shiftTypeId = _selectedShiftId;
+            w.shiftMultiplier = _selectedShiftMultiplier;
+          } else {
+            Map<String, dynamic>? latestPresent;
+            for (var log in _musterLogs.reversed) {
+              final entries = log['entries'] as List<dynamic>? ?? [];
+              for (var e in entries) {
+                final map = e as Map<String, dynamic>;
+                if (map['id'] == w.id && map['status'] == 'Present') {
+                  latestPresent = map;
+                  break;
+                }
+              }
+              if (latestPresent != null) break;
+            }
+            if (latestPresent != null) {
+              w.status = 'Present';
+              w.shiftMultiplier =
+                  (latestPresent['shiftMultiplier'] as num?)?.toDouble() ?? 0.5;
+              w.baseRate =
+                  (latestPresent['baseRate'] as num?)?.toDouble() ?? w.baseRate;
+            }
+          }
+        }
+      }
+
+      final toCreate =
+          workerList.where((w) => w.attendanceRecordId == null).toList();
+      final toUpdate =
+          workerList.where((w) => w.attendanceRecordId != null).toList();
+
+      for (var w in toUpdate) {
+        String backendStatus = w.status == 'Present' ? 'PRESENT' : 'ABSENT';
+        final updateData = <String, dynamic>{
+          'status': backendStatus,
+          'date': formattedDate,
+          'projectId': widget.projectId,
+          'shiftMultiplier': w.shiftMultiplier,
+          'wageRate': w.baseRate,
+          'notes': musterLabel,
+        };
+        if (w.shiftTypeId != null && w.shiftTypeId != 'default_shift_fallback') {
+          updateData['shiftTypeId'] = w.shiftTypeId;
+        }
+        await dio.put('/workers/attendance/${w.attendanceRecordId}',
+            data: updateData);
+      }
+
+      if (toCreate.isNotEmpty) {
+        final workerData = toCreate.map((w) {
+          final map = <String, dynamic>{
+            'workerType': w.workerType,
+            'workerId': w.id,
+            'status': (w.status == 'Present') ? 'PRESENT' : 'ABSENT',
             'shiftMultiplier': w.shiftMultiplier,
             'wageRate': w.baseRate,
+            'notes': musterLabel,
           };
-          if (w.shiftTypeId != null && w.shiftTypeId != 'default_shift_fallback') {
-            updateData['shiftTypeId'] = w.shiftTypeId;
+          if (w.shiftTypeId != null &&
+              w.shiftTypeId != 'default_shift_fallback') {
+            map['shiftTypeId'] = w.shiftTypeId;
           }
-          await dio.put('/workers/attendance/${w.attendanceRecordId}', data: updateData);
-        }
+          return map;
+        }).toList();
 
-        // 2. CREATE Workers (POST)
-        if (toCreate.isNotEmpty) {
-          final workerData = toCreate
-              .map((w) {
-                 final map = <String, dynamic>{
-                    'workerType': w.workerType,
-                    'workerId': w.id,
-                    'status': (w.status == 'Present') ? 'PRESENT' : 'ABSENT',
-                    'shiftMultiplier': w.shiftMultiplier,
-                    'wageRate': w.baseRate,
-                    'notes': 'Daily Worker Attendance',
-                 };
-                 if (w.shiftTypeId != null && w.shiftTypeId != 'default_shift_fallback') {
-                    map['shiftTypeId'] = w.shiftTypeId;
-                 }
-                 return map;
-               })
-              .toList();
+        final response = await dio.post('/workers/attendance/bulk', data: {
+          'projectId': widget.projectId,
+          'date': formattedDate,
+          'attendanceData': workerData,
+        });
 
-          final response = await dio.post('/workers/attendance/bulk', data: {
-            'projectId': widget.projectId,
-            'date': formattedDate,
-            'attendanceData': workerData,
-          });
-
-          // Fallback logic
-          if (response.data['errors'] != null) {
-            for (var err in response.data['errors']) {
-              if (err['error'] == "Attendance already marked for this date") {
-                final String existingId = err['existingAttendanceId'];
-                final String targetUserId = err['workerId'];
-                final idx = _workers.indexWhere((w) => w.id == targetUserId);
-                if (idx >= 0) {
-                  _workers[idx].attendanceRecordId = existingId;
-                  String fallbackStatus =
-                      _workers[idx].status == 'Present' ? 'PRESENT' : 'ABSENT';
-                  await dio.put('/workers/attendance/$existingId', data: {
-                    'status': fallbackStatus,
-                    'date': formattedDate,
-                    'projectId': widget.projectId,
-                    'shiftTypeId': _workers[idx].shiftTypeId,
-                    'shiftMultiplier': _workers[idx].shiftMultiplier,
-                  });
-                }
+        if (response.data['errors'] != null) {
+          for (var err in response.data['errors']) {
+            if (err['error'] == "Attendance already marked for this date") {
+              final String existingId = err['existingAttendanceId'];
+              final String targetUserId = err['workerId'];
+              final idx = _workers.indexWhere((w) => w.id == targetUserId);
+              if (idx >= 0) {
+                _workers[idx].attendanceRecordId = existingId;
+                String fallbackStatus =
+                    _workers[idx].status == 'Present' ? 'PRESENT' : 'ABSENT';
+                await dio.put('/workers/attendance/$existingId', data: {
+                  'status': fallbackStatus,
+                  'date': formattedDate,
+                  'projectId': widget.projectId,
+                  'shiftTypeId': _workers[idx].shiftTypeId,
+                  'shiftMultiplier': _workers[idx].shiftMultiplier,
+                  'wageRate': _workers[idx].baseRate,
+                  'notes': musterLabel,
+                });
               }
             }
           }
         }
+      }
 
-        setState(() => _isWorkersSubmitted = true);
-        await _loadExistingAttendance(); // 🔥 DB REFRESH
+      final passPresentCount =
+          passEntries.where((e) => e['status'] == 'Present').length;
+      final passTotalWage = passEntries
+          .fold<double>(0, (sum, e) => sum + ((e['wage'] as num?)?.toDouble() ?? 0))
+          .toStringAsFixed(0);
+      final prefs = await SharedPreferences.getInstance();
+      final updatedLogs = [
+        ..._musterLogs,
+        {
+          'label': musterLabel,
+          'time': DateFormat('hh:mm a').format(DateTime.now()),
+          'presentCount': passPresentCount,
+          'totalCount': workerList.length,
+          'totalWage': passTotalWage,
+          'entries': passEntries,
+        }
+      ];
+      await prefs.setString(
+          'muster_logs_${widget.projectId}_$_dateKey', jsonEncode(updatedLogs));
 
+      if (finalizeDay) {
+        final dayStart = DateTime(
+            _selectedDate.year, _selectedDate.month, _selectedDate.day, 0, 0, 0);
+        final dayEnd = DateTime(
+            _selectedDate.year, _selectedDate.month, _selectedDate.day, 23, 59, 59);
+        await ref.read(payrollControllerProvider).calculatePayroll(
+              periodFrom: dayStart,
+              periodTo: dayEnd,
+              projectId: widget.projectId,
+            );
+        ref.invalidate(payrollControllerProvider);
+        await prefs.setBool(
+            'workers_submitted_${widget.projectId}_$_dateKey', true);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text("Workers Attendance Saved!"),
-                backgroundColor: Colors.green),
-          );
+          setState(() => _isWorkersSubmitted = true);
+        }
+      }
+
+      await _loadExistingAttendance();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(finalizeDay
+                ? "Workers Attendance Submitted for the Day!"
+                : "$musterLabel saved!"),
+            backgroundColor: Colors.green,
+          ),
+        );
+        if (finalizeDay) {
           Navigator.pushReplacement(
               context,
               MaterialPageRoute(
@@ -976,10 +1428,38 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
                         projectId: widget.projectId,
                       )));
         }
-      } else {
-        // --- STAFF LOGIC ---
-        final staffList =
-            _workers.where((w) => w.isManagement).toList();
+      }
+    } catch (e) {
+      debugPrint("Error saving workers attendance: $e");
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text("Failed to save attendance: $e"),
+              backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _submitAttendance() async {
+    if (_selectedRole == 'Workers') {
+      await _saveWorkersAttendanceToBackend(
+        musterLabel: 'Submitted for the Day',
+        finalizeDay: true,
+      );
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+    try {
+      final dio = ref.read(dioClientProvider).dio;
+      final String formattedDate =
+          DateFormat("yyyy-MM-dd'T'00:00:00").format(_selectedDate);
+
+      // --- STAFF LOGIC ---
+      final staffList = _workers.where((w) => w.isManagement).toList();
         final toCreate =
             staffList.where((w) => w.attendanceRecordId == null).toList();
         final toUpdate =
@@ -1070,7 +1550,6 @@ class _MarkAttendanceScreenState extends ConsumerState<MarkAttendanceScreen> {
                         projectId: widget.projectId,
                       )));
         }
-      }
 
       ref.invalidate(payrollControllerProvider);
     } catch (e) {

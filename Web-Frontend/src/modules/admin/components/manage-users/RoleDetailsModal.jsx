@@ -14,6 +14,7 @@ const MODULES = [
   { key: 'CLIENT_MANAGEMENT',     label: 'Client Management',     prefix: 'CLIENT' },
   { key: 'CONTRACTOR_MANAGEMENT', label: 'Contractor Management', prefix: 'CONTRACTOR' },
   { key: 'PAYROLL_MANAGEMENT',    label: 'Payroll Management',    prefix: 'PAYROLL' },
+  { key: 'PO_MANAGEMENT',         label: 'Purchase Order & Approval', prefix: 'PO' },
   { key: 'REPORTS',               label: 'Reports',               prefix: 'REPORTS' },
   { key: 'SETTINGS_MANAGEMENT',   label: 'Settings Management',   prefix: 'SETTINGS' },
 ];

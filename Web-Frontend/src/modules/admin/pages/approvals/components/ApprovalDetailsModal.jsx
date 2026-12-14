@@ -8,7 +8,7 @@ export default function ApprovalDetailsModal({ isOpen, onClose, data, onSuccess 
 
   if (!isOpen || !data) return null;
 
-  const isPending = data.status === "PENDING" || data.status === "SUBMITTED";
+  const isPending = data.status === "PENDING" || data.status === "SUBMITTED" || data.status === "PENDING_APPROVAL";
   const isTimeline = data.approvalType?.toLowerCase() === "timeline";
 
   const handleAction = async (status) => {

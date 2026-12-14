@@ -13,6 +13,7 @@ import {
   // REMOVE: markWorkerPunchIn,
   // REMOVE: markWorkerPunchOut,
   bulkMarkWorkerAttendance,
+  updateWorkerAttendance,
   getWorkerAttendance,
   verifyWorkerAttendance,
   assignSubtaskToWorker,
@@ -94,6 +95,9 @@ router.post(
 
 // Get worker attendance records (supports date filtering)
 router.get('/attendance', getWorkerAttendance);
+
+// Update existing worker attendance record (for Muster Roll updates / Submit for Day)
+router.put('/attendance/:id', updateWorkerAttendance);
 
 // Verify attendance
 router.patch(

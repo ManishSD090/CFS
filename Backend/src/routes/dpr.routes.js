@@ -5,6 +5,7 @@ import {
   createDPRSchema,
   updateDPRSchema,
   approveDPRSchema,
+  rejectDPRSchema,
   addMaterialConsumptionSchema,
   getDPRStatisticsSchema,
   getDPRsByProjectSchema,
@@ -17,6 +18,7 @@ import {
   updateDPR,
   deleteDPR,
   approveDPR,
+  rejectDPR,
   getDPRStatistics,
   getDPRsByProject,
   addMaterialConsumption,
@@ -43,6 +45,7 @@ router.get('/:id', getDPRById);
 router.put('/:id', validate(updateDPRSchema), updateDPR);
 router.delete('/:id', deleteDPR);
 router.patch('/:id/approve', validate(approveDPRSchema), approveDPR);
+router.patch('/:id/reject', validate(rejectDPRSchema), rejectDPR);
 
 // Material consumption in DPR
 router.post(

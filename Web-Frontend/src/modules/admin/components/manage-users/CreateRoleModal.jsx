@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { X, Loader2 } from 'lucide-react';
 import { createRoleAPI } from '../../services/roleService';
 
-const MODULES = ['Projects', 'Tasks', 'Attendance', 'Timeline', 'Materials', 'Expenses', 'Documents', 'Sub-contractor', 'Report'];
+const MODULES = ['Projects', 'Tasks', 'Attendance', 'Timeline', 'Materials', 'Expenses', 'Documents', 'Sub-contractor', 'Purchase Orders', 'Report'];
 
 export default function CreateRoleModal({ isOpen, onClose, projects = [], onSuccess }) {
     const [name, setName] = useState('');
@@ -40,6 +40,11 @@ export default function CreateRoleModal({ isOpen, onClose, projects = [], onSucc
         // Transform permissions for backend payload expectations
         let formattedPermissions = [];
         Object.keys(permissions).forEach(mod => {
+            if (mod === 'Purchase Orders') {
+                if (permissions[mod].view) formattedPermissions.push('PO_READ');
+                if (permissions[mod].create) formattedPermissions.push('PO_CREATE', 'PO_UPDATE', 'PO_APPROVE');
+                return;
+            }
             const codeBase = mod.toUpperCase().replace('-', '_');
             if (permissions[mod].view) formattedPermissions.push(`${codeBase}_VIEW`);
             if (permissions[mod].create) formattedPermissions.push(`${codeBase}_EDIT`);

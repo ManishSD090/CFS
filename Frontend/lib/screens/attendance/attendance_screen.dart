@@ -625,7 +625,8 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
                 onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (context) => PayrollDetailsScreen(projectId: project.id))),
+                        builder: (context) =>
+                            PayrollDetailsScreen(projectId: project.id))),
                 child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -783,8 +784,8 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen>
         (_projectStats?['milestonesList'] as List<dynamic>?) ?? [];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Text("Milestones",
+      const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text("Milestones",
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       ]),
       const SizedBox(height: 8),

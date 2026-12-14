@@ -1001,6 +1001,9 @@ export const getProjectStatistics = async (req, res) => {
       recentDprs,
       recentTasks,
       milestonesList,
+      todayPresentLabors,
+      todayPresentStaff,
+      monthLaborPayroll,
     ] = await Promise.all([
       // Task statistics
       prisma.task.groupBy({
@@ -1095,6 +1098,51 @@ export const getProjectStatistics = async (req, res) => {
         orderBy: { dueDate: 'asc' },
         take: 5,
       }),
+
+      // Today's present labors count
+      (() => {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const end = new Date();
+        end.setHours(23, 59, 59, 999);
+        return prisma.workerAttendance.count({
+          where: {
+            projectId: id,
+            date: { gte: start, lte: end },
+            status: 'PRESENT',
+          },
+        });
+      })(),
+
+      // Today's present staff count
+      (() => {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const end = new Date();
+        end.setHours(23, 59, 59, 999);
+        return prisma.attendance.count({
+          where: {
+            projectId: id,
+            date: { gte: start, lte: end },
+            status: 'PRESENT',
+          },
+        });
+      })(),
+
+      // Current month's total labor payroll
+      (() => {
+        const now = new Date();
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+        return prisma.workerAttendance.aggregate({
+          where: {
+            projectId: id,
+            date: { gte: monthStart, lte: monthEnd },
+            status: 'PRESENT',
+          },
+          _sum: { totalPayable: true },
+        });
+      })(),
     ]);
 
     // 1. Calculate Tasks Left
@@ -1185,6 +1233,14 @@ export const getProjectStatistics = async (req, res) => {
         .sort((a, b) => new Date(b.date) - new Date(a.date))
         .slice(0, 5),
       milestonesList,
+      workforce: {
+        labors: todayPresentLabors,
+        staff: todayPresentStaff,
+        total: todayPresentLabors + todayPresentStaff,
+      },
+      payroll: {
+        labors: monthLaborPayroll._sum?.totalPayable || 0,
+      },
     };
 
     res.json({

@@ -22,14 +22,19 @@ const equipmentUsageSchema = z.object({
 });
 
 // Subcontractor details schema
+const subcontractorItemSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  workDone: z.string().optional(),
+  notes: z.string().optional(),
+  workers: z.number().int().min(0).optional(),
+  amount: z.number().min(0).optional(),
+});
+
 const subcontractorDetailsSchema = z
-  .object({
-    name: z.string().optional(),
-    workDone: z.string().optional(),
-    workers: z.number().int().min(0).optional(),
-    amount: z.number().min(0).optional(),
-  })
-  .default({});
+  .union([z.array(subcontractorItemSchema), subcontractorItemSchema])
+  .optional()
+  .default([]);
 
 // Next day planning schema
 const nextDayPlanningSchema = z
@@ -65,6 +70,22 @@ const materialConsumptionSchema = z.object({
   quantity: z.number().min(0.01, 'Quantity must be greater than 0'),
   unit: z.string().optional(),
   remarks: z.string().optional().nullable(),
+});
+
+// Task / BOQ progress item schema
+const taskProgressItemSchema = z.object({
+  taskId: z.string().uuid().optional().nullable(),
+  boqItemName: z.string().optional().nullable(),
+  quantityCompleted: z.number().min(0, 'Quantity completed must be non-negative'),
+  unit: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+});
+
+// Hindrance log schema
+const hindranceItemSchema = z.object({
+  type: z.string().optional().nullable(),
+  description: z.string().min(1, 'Hindrance description is required'),
+  hoursLost: z.number().min(0).optional().default(0),
 });
 
 // Create DPR validation (REMOVED OUTER 'body' WRAPPER)
@@ -105,6 +126,15 @@ export const createDPRSchema = z.object({
     .array(materialConsumptionSchema)
     .optional()
     .default([]),
+  taskProgress: z.array(taskProgressItemSchema).optional().default([]),
+  hindrances: z
+    .union([z.array(hindranceItemSchema), z.string()])
+    .optional()
+    .nullable(),
+  status: z
+    .enum(['DRAFT', 'PENDING_APPROVAL'])
+    .optional()
+    .default('PENDING_APPROVAL'),
   photos: z.array(z.string()).optional().default([]),
   documents: z.array(z.string()).optional().default([]),
 });
@@ -145,15 +175,26 @@ export const updateDPRSchema = z.object({
   equipmentUsage: z.array(equipmentUsageSchema).optional(),
   subcontractorDetails: subcontractorDetailsSchema.optional(),
   nextDayPlanning: nextDayPlanningSchema.optional(),
-  status: z.enum(['TODO', 'IN_PROGRESS', 'REVIEW', 'COMPLETED']).optional(),
+  materialsConsumed: z.array(materialConsumptionSchema).optional(),
+  taskProgress: z.array(taskProgressItemSchema).optional(),
+  hindrances: z
+    .union([z.array(hindranceItemSchema), z.string()])
+    .optional()
+    .nullable(),
+  status: z.enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED']).optional(),
 }).refine((data) => Object.keys(data).length > 0, {
   message: 'At least one field must be provided for update',
 });
 
 // Approve DPR validation
 export const approveDPRSchema = z.object({
-  status: z.enum(['COMPLETED', 'REVIEW', 'TODO', 'IN_PROGRESS']),
+  status: z.enum(['APPROVED', 'COMPLETED', 'PENDING_APPROVAL', 'DRAFT']).optional(),
   comments: z.string().optional().nullable(),
+});
+
+// Reject DPR validation
+export const rejectDPRSchema = z.object({
+  rejectionReason: z.string().min(1, 'Rejection reason is required'),
 });
 
 // Add material consumption validation (UPDATED)

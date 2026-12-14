@@ -124,21 +124,27 @@ class DPRController extends AsyncNotifier<DPRState> {
     await refresh();
   }
 
-  Future<DailyProgressReport> approveDPR(String id, {String status = 'COMPLETED', String? comments}) async {
+  Future<DailyProgressReport> approveDPR(String id,
+      {String status = 'APPROVED', String? comments}) async {
     final payload = {
       'status': status,
       if (comments != null) 'comments': comments,
-      
-      'params': { 'id': id },
-      'body': {
-        'status': status,
-        if (comments != null) 'comments': comments,
-      }
     };
 
     final response = await _dioClient.dio.patch(
       '$_basePath/$id/approve',
       data: payload,
+    );
+    final result = DailyProgressReport.fromJson(response.data['data']);
+    await refresh();
+    return result;
+  }
+
+  Future<DailyProgressReport> rejectDPR(String id,
+      {required String rejectionReason}) async {
+    final response = await _dioClient.dio.patch(
+      '$_basePath/$id/reject',
+      data: {'rejectionReason': rejectionReason},
     );
     final result = DailyProgressReport.fromJson(response.data['data']);
     await refresh();

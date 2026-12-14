@@ -66,12 +66,13 @@ export const createLabourRate = async (req, res) => {
     }
 
     const { workerType, workerId, rate, effectiveFrom, reason } = req.body;
+    const isPreset = !workerId || String(workerId).trim() === '';
 
-    if (!workerType || !workerId || !rate || !effectiveFrom) {
+    if (!workerType || !rate || !effectiveFrom) {
       return res.status(400).json({
         success: false,
         message:
-          'Worker type, worker ID, rate, and effective from date are required',
+          'Worker type, rate, and effective from date are required',
       });
     }
 
@@ -82,59 +83,65 @@ export const createLabourRate = async (req, res) => {
       });
     }
 
-    // Validate worker exists
-    let worker = null;
-    if (workerType === 'SITE_STAFF') {
-      worker = await prisma.siteStaff.findFirst({
-        where: { id: workerId, companyId },
-      });
-    } else if (workerType === 'SUBCONTRACTOR') {
-      worker = await prisma.subcontractorWorker.findFirst({
-        where: {
-          id: workerId,
-          contractor: { companyId },
-        },
-      });
-    } else {
+    if (!['SITE_STAFF', 'SUBCONTRACTOR'].includes(workerType)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid worker type',
       });
     }
 
-    if (!worker) {
-      return res.status(404).json({
-        success: false,
-        message: 'Worker not found',
-      });
+    // Validate worker exists when assigning to a specific worker (presets have no workerId)
+    let worker = null;
+    if (!isPreset) {
+      if (workerType === 'SITE_STAFF') {
+        worker = await prisma.siteStaff.findFirst({
+          where: { id: workerId, companyId },
+        });
+      } else {
+        worker = await prisma.subcontractorWorker.findFirst({
+          where: {
+            id: workerId,
+            contractor: { companyId },
+          },
+        });
+      }
+
+      if (!worker) {
+        return res.status(404).json({
+          success: false,
+          message: 'Worker not found',
+        });
+      }
     }
 
     // Start transaction
     const result = await prisma.$transaction(async (tx) => {
-      // Set previous rates as not current
-      await tx.labourRate.updateMany({
-        where: {
-          companyId,
-          workerType,
-          ...(workerType === 'SITE_STAFF'
-            ? { siteStaffId: workerId }
-            : { subcontractorWorkerId: workerId }),
-          isCurrent: true,
-        },
-        data: {
-          isCurrent: false,
-          effectiveTo: new Date(effectiveFrom),
-        },
-      });
+      if (!isPreset) {
+        // Set previous worker-specific rates as not current
+        await tx.labourRate.updateMany({
+          where: {
+            companyId,
+            workerType,
+            ...(workerType === 'SITE_STAFF'
+              ? { siteStaffId: workerId }
+              : { subcontractorWorkerId: workerId }),
+            isCurrent: true,
+          },
+          data: {
+            isCurrent: false,
+            effectiveTo: new Date(effectiveFrom),
+          },
+        });
+      }
 
-      // Create new rate
+      // Create new rate (preset if isPreset, otherwise worker-specific)
       const labourRate = await tx.labourRate.create({
         data: {
           companyId,
           workerType,
-          siteStaffId: workerType === 'SITE_STAFF' ? workerId : null,
+          siteStaffId: !isPreset && workerType === 'SITE_STAFF' ? workerId : null,
           subcontractorWorkerId:
-            workerType === 'SUBCONTRACTOR' ? workerId : null,
+            !isPreset && workerType === 'SUBCONTRACTOR' ? workerId : null,
           rate: parseFloat(rate),
           effectiveFrom: new Date(effectiveFrom),
           isCurrent: true,
@@ -143,17 +150,19 @@ export const createLabourRate = async (req, res) => {
         },
       });
 
-      // Update worker's current rate in their table
-      if (workerType === 'SITE_STAFF') {
-        await tx.siteStaff.update({
-          where: { id: workerId },
-          data: { dailyWageRate: parseFloat(rate) },
-        });
-      } else {
-        await tx.subcontractorWorker.update({
-          where: { id: workerId },
-          data: { wageRate: parseFloat(rate) },
-        });
+      if (!isPreset) {
+        // Update worker's current rate in their table
+        if (workerType === 'SITE_STAFF') {
+          await tx.siteStaff.update({
+            where: { id: workerId },
+            data: { dailyWageRate: parseFloat(rate) },
+          });
+        } else {
+          await tx.subcontractorWorker.update({
+            where: { id: workerId },
+            data: { wageRate: parseFloat(rate) },
+          });
+        }
       }
 
       return labourRate;

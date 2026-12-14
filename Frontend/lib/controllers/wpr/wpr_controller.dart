@@ -118,5 +118,13 @@ class WPRController extends AsyncNotifier<List<WeeklyProgressReport>> {
       rethrow;
     }
   }
+
+  Future<void> deleteWPR(String wprId) async {
+    final response = await _dioClient.dio.delete('$_basePath/$wprId');
+    if (response.data['success'] != true) {
+      throw Exception(response.data['message'] ?? 'Failed to delete WPR');
+    }
+    await refresh();
+  }
 }
 

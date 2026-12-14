@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:construction_erp/core/services/app_colors.dart';
 import 'package:construction_erp/controllers/core_providers.dart';
 import 'package:construction_erp/controllers/dpr/dpr_controller.dart';
+import 'package:construction_erp/controllers/wpr/wpr_controller.dart';
 import 'package:construction_erp/models/dpr.dart';
 import 'package:construction_erp/models/wpr.dart';
 import 'package:construction_erp/screens/dpr/wpr_details.dart';
@@ -113,9 +114,13 @@ class _ProjectDPRTabState extends ConsumerState<ProjectDPRTab> {
         for (String id in _selectedIds) {
           await controller.deleteDPR(id);
         }
-        ref.invalidate(dprListProvider);
+        ref.invalidate(dprListProvider(widget.projectId));
       } else {
-        // Add WPR delete logic here if backend supports it
+        final wprController = ref.read(wprControllerProvider.notifier);
+        for (String id in _selectedIds) {
+          await wprController.deleteWPR(id);
+        }
+        ref.invalidate(wprListProvider(widget.projectId));
       }
       _toggleSelectionMode();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reports deleted successfully')));

@@ -9,10 +9,15 @@ export const approvalService = {
 
             const queryParam = mappedStatus ? `?status=${mappedStatus}` : '';
 
-            // Fetch from both budget and timeline routes concurrently
-            const [budgetsRes, timelinesRes] = await Promise.allSettled([
+            // Fetch from budget, timeline, and purchase order routes concurrently
+            const [budgetsRes, timelinesRes, posRes] = await Promise.allSettled([
                 apiClient.get(`/budgets${queryParam}`),
-                apiClient.get(`/timelines${queryParam}`)
+                apiClient.get(`/timelines${queryParam}`),
+                apiClient.get(
+                    mappedStatus === 'PENDING_APPROVAL'
+                        ? '/purchase-orders/approvals/pending'
+                        : `/purchase-orders${queryParam}`
+                )
             ]);
 
             let aggregatedList = [];
@@ -41,6 +46,18 @@ export const approvalService = {
                 })));
             }
 
+            // Parse Purchase Orders
+            if (posRes.status === 'fulfilled' && posRes.value.data) {
+                const pos = posRes.value.data.data || posRes.value.data || [];
+                aggregatedList.push(...pos.map(po => ({
+                    ...po,
+                    approvalType: 'PO',
+                    displayId: po.poNumber || `PO-${po.id?.substring(0, 6).toUpperCase() || 'TEMP'}`,
+                    submitterName: `${po.supplierName || 'Vendor'} • ₹${Number(po.totalAmount || 0).toLocaleString('en-IN')}`,
+                    displayDate: po.requestedAt || po.createdAt
+                })));
+            }
+
             // Sort newest first
             return aggregatedList.sort((a, b) => new Date(b.displayDate) - new Date(a.displayDate));
 
@@ -57,6 +74,18 @@ export const approvalService = {
             let payload = {};
 
             const normalizedType = type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
+
+            if (normalizedType === 'Po') {
+                const isApproved = status.toUpperCase() === 'APPROVED';
+                const poEndpoint = isApproved
+                    ? `/purchase-orders/approvals/${id}/approve`
+                    : `/purchase-orders/approvals/${id}/reject`;
+                const poPayload = isApproved
+                    ? (remarks ? { approvalNotes: remarks } : {})
+                    : { rejectionReason: remarks || 'Rejected by approver' };
+                const response = await apiClient.post(poEndpoint, poPayload);
+                return response.data;
+            }
 
             if (normalizedType === 'Budget') {
                 endpoint = `/budgets/${id}/status`;

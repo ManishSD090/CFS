@@ -26,13 +26,13 @@ class PayrollController {
     if (token != null && !JwtDecoder.isExpired(token)) {
       Map<String, dynamic> decodedToken = JwtDecoder.decode(token);
       userId = decodedToken['userId']?.toString();
+      companyId = decodedToken['companyId']?.toString();
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    companyId = prefs.getString('companyId') ?? prefs.getString('company_id');
-
-    // Fallback for development if needed
-    companyId ??= "72ad085f-2d70-41a9-ba58-2529a13a5798";
+    if (companyId == null || companyId.isEmpty) {
+      final prefs = await SharedPreferences.getInstance();
+      companyId = prefs.getString('companyId') ?? prefs.getString('company_id');
+    }
 
     return {'userId': userId, 'companyId': companyId};
   }
