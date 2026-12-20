@@ -1,5 +1,6 @@
 import 'dart:async'; // Required for Completer
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 
 // Import your SecureStorageService
@@ -22,11 +23,21 @@ class DioClient {
     _configureDio();
   }
 
-  /// The deployed backend server root (no trailing slash, no /api/v1).
+  /// The backend server root (no trailing slash, no /api/v1).
   /// Use this when constructing media/upload URLs from relative paths
   /// returned by the backend (e.g. "/uploads/file.jpg").
+  /// Override at build/run time with `--dart-define=API_BASE_URL=...`.
   // static const String serverBaseUrl = 'https://cfs-backend-tisy.onrender.com';
-  static const String serverBaseUrl = 'http://10.0.2.2:5001';
+  static String get serverBaseUrl {
+    const definedUrl = String.fromEnvironment('API_BASE_URL');
+    if (definedUrl.isNotEmpty) {
+      return definedUrl;
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:5001';
+    }
+    return 'http://localhost:5001';
+  }
 
   String getBaseUrl() {
     return '$serverBaseUrl/api/v1';

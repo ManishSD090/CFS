@@ -1,6 +1,7 @@
 // src/controllers/worker.controller.js
 import prisma from '../config/database.js';
 import { uploadLocal, deleteLocal } from '../services/fileStorage.service.js';
+import { toUtcDate } from '../utils/date.util.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -471,7 +472,7 @@ export const getAllSiteStaff = async (req, res) => {
               attendances: {
                 where: {
                   date: {
-                    gte: new Date(new Date().setHours(0, 0, 0, 0)),
+                    gte: toUtcDate(),
                   },
                 },
               },
@@ -486,8 +487,7 @@ export const getAllSiteStaff = async (req, res) => {
     ]);
 
     // Get today's attendance for each worker
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = toUtcDate();
 
     const workersWithAttendance = await Promise.all(
       workers.map(async (worker) => {
@@ -1607,8 +1607,7 @@ export const bulkMarkWorkerAttendance = async (req, res) => {
       });
     }
 
-    const attendanceDate = new Date(date);
-    attendanceDate.setHours(0, 0, 0, 0);
+    const attendanceDate = toUtcDate(date);
 
     const results = [];
     const errors = [];
@@ -1620,6 +1619,8 @@ export const bulkMarkWorkerAttendance = async (req, res) => {
           workerId,
           status = 'PRESENT', // PRESENT or ABSENT
           shiftTypeId,
+          shiftMultiplier: submittedShiftMultiplier,
+          wageRate: submittedWageRate,
           notes,
         } = record;
 
@@ -1691,12 +1692,27 @@ export const bulkMarkWorkerAttendance = async (req, res) => {
           if (shiftType) {
             shiftMultiplier = shiftType.multiplier;
           }
+        } else if (
+          submittedShiftMultiplier !== undefined &&
+          submittedShiftMultiplier !== null &&
+          !Number.isNaN(Number(submittedShiftMultiplier)) &&
+          Number(submittedShiftMultiplier) > 0
+        ) {
+          shiftMultiplier = Number(submittedShiftMultiplier);
         }
 
-        // Get worker's current labour rate
+        // Get worker's rate: prefer explicitly submitted wageRate if provided (> 0),
+        // otherwise fall back to current labourRate or worker's default rate.
         let wageRate = 0;
 
-        if (workerType === 'SITE_STAFF') {
+        if (
+          submittedWageRate !== undefined &&
+          submittedWageRate !== null &&
+          !Number.isNaN(Number(submittedWageRate)) &&
+          Number(submittedWageRate) > 0
+        ) {
+          wageRate = Number(submittedWageRate);
+        } else if (workerType === 'SITE_STAFF') {
           const currentRate = await prisma.labourRate.findFirst({
             where: {
               companyId,
@@ -1929,12 +1945,10 @@ export const getWorkerAttendance = async (req, res) => {
     if (startDate || endDate) {
       where.date = {};
       if (startDate) {
-        where.date.gte = new Date(startDate);
-        where.date.gte.setHours(0, 0, 0, 0);
+        where.date.gte = toUtcDate(startDate);
       }
       if (endDate) {
-        where.date.lte = new Date(endDate);
-        where.date.lte.setHours(23, 59, 59, 999);
+        where.date.lte = toUtcDate(endDate, { endOfDay: true });
       }
     }
 
@@ -2958,13 +2972,14 @@ export const getWorkerDashboardStats = async (req, res) => {
       });
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = toUtcDate();
 
-    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const startOfMonth = new Date(
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)
+    );
     const startOfWeek = new Date(today);
-    startOfWeek.setDate(
-      today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1)
+    startOfWeek.setUTCDate(
+      today.getUTCDate() - today.getUTCDay() + (today.getUTCDay() === 0 ? -6 : 1)
     );
 
     // Get attendance statistics

@@ -1,6 +1,7 @@
 // src/controllers/payroll.controller.js
 import prisma from '../config/database.js';
 import { recalculateBudgetSummary } from '../services/budget.service.js';
+import { toUtcDate } from '../utils/date.util.js';
 
 // Helper functions (same as above)
 const checkPermission = async (userId, companyId, permissionCode) => {
@@ -98,11 +99,9 @@ export const calculatePayroll = async (req, res) => {
       });
     }
 
-    const startDate = new Date(periodFrom);
-    startDate.setHours(0, 0, 0, 0);
+    const startDate = toUtcDate(periodFrom);
 
-    const endDate = new Date(periodTo);
-    endDate.setHours(23, 59, 59, 999);
+    const endDate = toUtcDate(periodTo, { endOfDay: true });
 
     // Build attendance query
     const attendanceWhere = {
@@ -321,11 +320,9 @@ export const createPayroll = async (req, res) => {
       });
     }
 
-    const startDate = new Date(periodFrom);
-    startDate.setHours(0, 0, 0, 0);
+    const startDate = toUtcDate(periodFrom);
 
-    const endDate = new Date(periodTo);
-    endDate.setHours(23, 59, 59, 999);
+    const endDate = toUtcDate(periodTo, { endOfDay: true });
 
     // Start transaction
     const result = await prisma.$transaction(async (tx) => {
@@ -933,10 +930,8 @@ export const getDailyPayrollSummary = async (req, res) => {
       });
     }
 
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
-    const nextDay = new Date(targetDate);
-    nextDay.setDate(nextDay.getDate() + 1);
+    const targetDate = toUtcDate(date);
+    const nextDay = new Date(targetDate.getTime() + 24 * 60 * 60 * 1000);
 
     // Get all attendances for the day with shift types
     const attendances = await prisma.workerAttendance.findMany({

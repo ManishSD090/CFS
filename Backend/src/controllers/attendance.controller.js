@@ -1,6 +1,7 @@
 // src/controllers/attendance.controller.js
 import prisma from '../config/database.js';
 import { checkUserPermission } from '../utils/permission.util.js';
+import { toUtcDate } from '../utils/date.util.js';
 
 
 // Helper function to check attendance permissions
@@ -39,8 +40,7 @@ export const markAttendance = async (req, res) => {
     }
 
     // Parse the date
-    const attendanceDate = new Date(date);
-    attendanceDate.setHours(0, 0, 0, 0);
+    const attendanceDate = toUtcDate(date);
 
     // Validate project exists and belongs to company
     const project = await prisma.project.findFirst({
@@ -245,8 +245,7 @@ export const getAttendanceByDate = async (req, res) => {
       });
     }
 
-    const attendanceDate = new Date(date);
-    attendanceDate.setHours(0, 0, 0, 0);
+    const attendanceDate = toUtcDate(date);
 
     const where = {
       date: attendanceDate,
@@ -410,11 +409,9 @@ export const getAttendanceByDateRange = async (req, res) => {
       });
     }
 
-    const start = new Date(startDate);
-    start.setHours(0, 0, 0, 0);
+    const start = toUtcDate(startDate);
 
-    const end = new Date(endDate);
-    end.setHours(23, 59, 59, 999);
+    const end = toUtcDate(endDate, { endOfDay: true });
 
     const where = {
       date: {
@@ -582,11 +579,9 @@ export const getEmployeeAttendance = async (req, res) => {
     };
 
     if (startDate && endDate) {
-      const start = new Date(startDate);
-      start.setHours(0, 0, 0, 0);
+      const start = toUtcDate(startDate);
 
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
+      const end = toUtcDate(endDate, { endOfDay: true });
 
       where.date = {
         gte: start,
@@ -852,16 +847,19 @@ export const getAttendanceSummary = async (req, res) => {
       });
     }
 
-    const today = date ? new Date(date) : new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = toUtcDate(date);
 
     const startOfWeek = new Date(today);
-    startOfWeek.setDate(
-      today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1)
+    startOfWeek.setUTCDate(
+      today.getUTCDate() - today.getUTCDay() + (today.getUTCDay() === 0 ? -6 : 1)
     );
 
-    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-    const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    const startOfMonth = new Date(
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)
+    );
+    const endOfMonth = new Date(
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0, 23, 59, 59, 999)
+    );
 
     // Base where clause for filtering
     const baseWhere = {

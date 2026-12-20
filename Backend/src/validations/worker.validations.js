@@ -68,7 +68,9 @@ export const bulkWorkerAttendanceSchema = z.object({
       z.object({
         workerType: z.enum(['SITE_STAFF', 'SUBCONTRACTOR']),
         workerId: z.string().min(1),
-        shiftTypeId: z.string().uuid('Invalid shift type ID').optional(), // NEW: Add shift type
+        shiftTypeId: z.string().uuid('Invalid shift type ID').optional().nullable(), // NEW: Add shift type
+        shiftMultiplier: z.coerce.number().nonnegative().optional(),
+        wageRate: z.coerce.number().nonnegative().optional(),
         status: z
           .enum(['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY'])
           .default('PRESENT'),
