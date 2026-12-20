@@ -22,6 +22,7 @@ class _CreateTimelineVersionScreenState
   final _descCtrl = TextEditingController();
   final _startCtrl = TextEditingController();
   final _endCtrl = TextEditingController();
+  final _weightageCtrl = TextEditingController(text: '0');
   final _changesCtrl = TextEditingController();
 
   DateTime? _startDate;
@@ -68,6 +69,7 @@ class _CreateTimelineVersionScreenState
     _descCtrl.dispose();
     _startCtrl.dispose();
     _endCtrl.dispose();
+    _weightageCtrl.dispose();
     _changesCtrl.dispose();
     super.dispose();
   }
@@ -108,9 +110,11 @@ class _CreateTimelineVersionScreenState
 
     final payload = {
       "name": _nameCtrl.text.trim(),
+      "title": _nameCtrl.text.trim(),
       if (_descCtrl.text.isNotEmpty) "description": _descCtrl.text.trim(),
       "startDate": DateFormat('yyyy-MM-dd').format(_startDate!),
       "endDate": DateFormat('yyyy-MM-dd').format(_endDate!),
+      "weightage": double.tryParse(_weightageCtrl.text.trim()) ?? 0.0,
       "changesSummary": _changesCtrl.text.trim(),
       "isBaseline": _isBaseline,
       if (_copyFromVersionId != null) "copyFromVersion": _copyFromVersionId,
@@ -161,8 +165,23 @@ class _CreateTimelineVersionScreenState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildLabel("Version Name"),
-              _buildTextField(_nameCtrl, "e.g., Version 2: Re-planning"),
+              _buildLabel("Phase / Version Name"),
+              _buildTextField(_nameCtrl, "e.g., Phase 2 - Superstructure"),
+              const SizedBox(height: 16),
+              _buildLabel("Project Weightage (%)"),
+              TextFormField(
+                controller: _weightageCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  hintText: "e.g., 50 (0 = auto equal distribution)",
+                  hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: Colors.grey.shade300),
+                  ),
+                ),
+              ),
               const SizedBox(height: 15),
               _buildLabel("Description"),
               _buildTextField(_descCtrl, "Brief description of this version",

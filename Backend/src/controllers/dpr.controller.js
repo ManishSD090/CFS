@@ -2,6 +2,10 @@
 import prisma from '../config/database.js';
 import { v4 as uuidv4 } from 'uuid';
 import { checkUserPermission } from '../utils/permission.util.js';
+import {
+  syncTaskToTimelineHierarchy,
+  syncProjectProgressFromTimelinesOrTasks,
+} from '../services/timelineProgress.service.js';
 
 
 // Helper function to check DPR permissions
@@ -1615,34 +1619,38 @@ export const approveDPR = async (req, res) => {
       },
     });
 
-    // ===== UPDATE PROJECT PROGRESS BASED ON COMPLETED TASKS =====
-    // Get total tasks in the project
-    const totalTasks = await prisma.task.count({
-      where: {
-        projectId: dpr.projectId,
-      },
-    });
-
-    if (totalTasks > 0) {
-      // Get completed tasks in the project
-      const completedTasks = await prisma.task.count({
-        where: {
-          projectId: dpr.projectId,
-          status: 'COMPLETED',
-        },
+    // ===== UPDATE TASK & TIMELINE HIERARCHY PROGRESS ON DPR APPROVAL =====
+    if (targetStatus === 'APPROVED') {
+      const taskProgressEntries = await prisma.dPRTaskProgress.findMany({
+        where: { dprId: id, taskId: { not: null } },
       });
 
-      // Calculate progress percentage (completed tasks / total tasks * 100)
-      const progressPercentage = Math.round(
-        (completedTasks / totalTasks) * 100
-      );
+      for (const tp of taskProgressEntries) {
+        if (tp.taskId && tp.progressPercent != null) {
+          const pct = Math.min(100, Math.max(0, Math.round(Number(tp.progressPercent))));
+          await prisma.task.update({
+            where: { id: tp.taskId },
+            data: {
+              progress: pct,
+              status: pct >= 100 ? 'COMPLETED' : pct > 0 ? 'IN_PROGRESS' : 'TODO',
+              ...(pct >= 100 ? { completedDate: new Date() } : {}),
+            },
+          });
+          await syncTaskToTimelineHierarchy(tp.taskId, pct);
+        }
+      }
+    }
 
-      // Update project progress
-      await prisma.project.update({
-        where: { id: dpr.projectId },
-        data: {
-          progress: progressPercentage,
-        },
+    // ===== UPDATE PROJECT PROGRESS (4-LEVEL TIMELINE ROLL-UP OR TASK AVERAGE) =====
+    const progressPercentage = await syncProjectProgressFromTimelinesOrTasks(
+      dpr.projectId
+    );
+    const totalTasks = await prisma.task.count({
+      where: { projectId: dpr.projectId },
+    });
+    if (totalTasks > 0) {
+      const completedTasks = await prisma.task.count({
+        where: { projectId: dpr.projectId, status: 'COMPLETED' },
       });
 
       // Log progress update

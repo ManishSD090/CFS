@@ -188,10 +188,14 @@ class ApprovalController extends AsyncNotifier<void> {
 
   // --- TIMELINE ACTIONS ---
 
-  Future<void> approveRejectTimeline({required String timelineId, required bool isApproved, String? reason}) async {
+  Future<void> approveRejectTimeline({required String timelineId, required bool isApproved, String? reason, List<Map<String, dynamic>>? phaseDecisions}) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await _dioClient.dio.post('/timelines/$timelineId/approve-reject', data: {'action': isApproved ? 'approve' : 'reject', 'rejectionReason': reason});
+      await _dioClient.dio.post('/timelines/$timelineId/approve-reject', data: {
+        'action': isApproved ? 'approve' : 'reject',
+        'rejectionReason': reason,
+        if (phaseDecisions != null && phaseDecisions.isNotEmpty) 'phaseDecisions': phaseDecisions,
+      });
       _invalidateCaches();
     });
   }

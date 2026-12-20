@@ -1,44 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:dio/dio.dart';
+
 import 'package:construction_erp/core/services/app_colors.dart';
+import 'package:construction_erp/controllers/core_providers.dart';
 import 'package:construction_erp/controllers/timeline/timeline_controller.dart';
 
-// Helper class to manage state for each Task Card
-class TimelineTaskData {
-  int? selectedMonth;
-  int? selectedYear;
-  int? selectedWeek;
+class _PhaseVersionData {
+  final TextEditingController titleController = TextEditingController();
+  final TextEditingController startDateController = TextEditingController();
+  final TextEditingController endDateController = TextEditingController();
+  final TextEditingController weightageController =
+      TextEditingController(text: '100');
+  final TextEditingController notesController = TextEditingController();
 
-  TextEditingController taskNameController = TextEditingController();
-  TextEditingController descriptionController = TextEditingController();
-  TextEditingController estimatedHoursController = TextEditingController();
-
-  String priority = 'MEDIUM';
-  bool isCritical = false;
-
-  DateTime? plannedStartDate;
-  DateTime? plannedEndDate;
-  TextEditingController plannedStartController = TextEditingController();
-  TextEditingController plannedEndController = TextEditingController();
-
-  // Start with one empty controller for "Subtask 1"
-  List<TextEditingController> subtaskControllers = [TextEditingController()];
+  DateTime? startDate;
+  DateTime? endDate;
 
   void dispose() {
-    taskNameController.dispose();
-    descriptionController.dispose();
-    estimatedHoursController.dispose();
-    plannedStartController.dispose();
-    plannedEndController.dispose();
-    for (var sub in subtaskControllers) {
-      sub.dispose();
-    }
+    titleController.dispose();
+    startDateController.dispose();
+    endDateController.dispose();
+    weightageController.dispose();
+    notesController.dispose();
   }
 }
 
 class CreateTimelineScreen extends ConsumerStatefulWidget {
-  final String projectId; // Pass the project ID from the Project Details screen
+  final String projectId;
 
   const CreateTimelineScreen({
     super.key,
@@ -51,317 +41,340 @@ class CreateTimelineScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateTimelineScreenState extends ConsumerState<CreateTimelineScreen> {
-  // Global Controllers & State
-  final _timelineNameController = TextEditingController();
+  final _timelineNameController =
+      TextEditingController(text: 'Master Project Schedule');
   final _timelineDescController = TextEditingController();
-  final _versionCommentController = TextEditingController();
   final _startDateController = TextEditingController();
   final _endDateController = TextEditingController();
 
   DateTime? _startDate;
   DateTime? _endDate;
+  String? _projectName;
+  bool _autoDistribute = true;
+  bool _isSubmitting = false;
 
-  // Dynamic List of Tasks
-  final List<TimelineTaskData> _tasks = [
-    TimelineTaskData()
-  ]; // Start with 1 Task Card
+  List<Map<String, dynamic>> _approvers = [];
+  bool _isLoadingApprovers = true;
+  String? _selectedApproverId;
 
-  // Dropdown Data
-  final List<int> _weeks = [1, 2, 3, 4, 5]; // Max 5 weeks in a month
-  final List<String> _priorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+  final List<_PhaseVersionData> _phases = [_PhaseVersionData()];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInitialContext();
+  }
 
   @override
   void dispose() {
     _timelineNameController.dispose();
     _timelineDescController.dispose();
-    _versionCommentController.dispose();
     _startDateController.dispose();
     _endDateController.dispose();
-    for (var task in _tasks) {
-      task.dispose();
+    for (final p in _phases) {
+      p.dispose();
     }
     super.dispose();
   }
 
-  // --- Date Math Helpers ---
+  Future<void> _loadInitialContext() async {
+    final dioClient = ref.read(dioClientProvider);
 
-  List<int> _getAvailableYears() {
-    if (_startDate == null || _endDate == null) return [];
-    int startY = _startDate!.year;
-    int endY = _endDate!.year;
-    return List.generate(endY - startY + 1, (i) => startY + i);
-  }
+    // 1. Pre-fill Project dates & Master Timeline Name
+    try {
+      final projRes = await dioClient.dio.get('/projects/${widget.projectId}');
+      final proj = projRes.data['data'] as Map<String, dynamic>?;
+      if (proj != null && mounted) {
+        final startStr = proj['startDate']?.toString();
+        final endStr = proj['endDate']?.toString();
+        final parsedStart =
+            startStr != null ? DateTime.tryParse(startStr) : null;
+        final parsedEnd = endStr != null ? DateTime.tryParse(endStr) : null;
 
-  List<int> _getAvailableMonths(int? selectedYear) {
-    if (_startDate == null || _endDate == null || selectedYear == null) {
-      return [];
-    }
-    int startY = _startDate!.year;
-    int endY = _endDate!.year;
-    int startM = _startDate!.month;
-    int endM = _endDate!.month;
-
-    if (startY == endY) {
-      // Same year: range is start month to end month
-      return List.generate(endM - startM + 1, (i) => startM + i);
-    } else if (selectedYear == startY) {
-      // First year of multi-year range
-      return List.generate(12 - startM + 1, (i) => startM + i);
-    } else if (selectedYear == endY) {
-      // Last year of multi-year range
-      return List.generate(endM, (i) => i + 1);
-    } else {
-      // Full year in the middle of a multi-year range
-      return List.generate(12, (i) => i + 1);
-    }
-  }
-
-  void _validateTaskDates() {
-    // If the main timeline dates change, ensure task dropdowns are still valid
-    final validYears = _getAvailableYears();
-    for (var task in _tasks) {
-      if (task.selectedYear != null &&
-          !validYears.contains(task.selectedYear)) {
-        task.selectedYear = null;
-        task.selectedMonth = null;
-      } else if (task.selectedYear != null) {
-        final validMonths = _getAvailableMonths(task.selectedYear);
-        if (task.selectedMonth != null &&
-            !validMonths.contains(task.selectedMonth)) {
-          task.selectedMonth = null;
-        }
+        setState(() {
+          _projectName = proj['name']?.toString();
+          if (parsedStart != null) {
+            _startDate = parsedStart;
+            _startDateController.text =
+                DateFormat('yyyy-MM-dd').format(parsedStart);
+          }
+          if (parsedEnd != null) {
+            _endDate = parsedEnd;
+            _endDateController.text =
+                DateFormat('yyyy-MM-dd').format(parsedEnd);
+          }
+          if (parsedStart != null && parsedEnd != null) {
+            _timelineNameController.text =
+                '${parsedStart.year}–${parsedEnd.year} Master Plan';
+          } else if (_projectName != null && _projectName!.isNotEmpty) {
+            _timelineNameController.text = '$_projectName Master Schedule';
+          }
+          if (_phases.length == 1) {
+            if (parsedStart != null) {
+              _phases[0].startDate = parsedStart;
+              _phases[0].startDateController.text =
+                  DateFormat('yyyy-MM-dd').format(parsedStart);
+            }
+            if (parsedEnd != null) {
+              _phases[0].endDate = parsedEnd;
+              _phases[0].endDateController.text =
+                  DateFormat('yyyy-MM-dd').format(parsedEnd);
+            }
+          }
+        });
       }
+    } catch (_) {}
+
+    // 2. Load Approvers
+    try {
+      final usersRes = await dioClient.dio.get(
+        '/users',
+        queryParameters: {'limit': 100},
+      );
+      final List<dynamic> rawUsers = usersRes.data['data'] ?? [];
+      if (mounted) {
+        setState(() {
+          _approvers = rawUsers
+              .map((u) => Map<String, dynamic>.from(u as Map))
+              .where((u) {
+            final perms = (u['permissions'] as List?) ?? [];
+            final userType = u['userType']?.toString() ?? '';
+            return userType == 'COMPANY_ADMIN' ||
+                userType == 'SUPER_ADMIN' ||
+                perms.contains('TIMELINE_APPROVE') ||
+                perms.isEmpty;
+          }).toList();
+          _isLoadingApprovers = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingApprovers = false);
+    }
+
+    _applyEqualDistribution();
+  }
+
+  void _applyEqualDistribution() {
+    if (!_autoDistribute || _phases.isEmpty) return;
+    final equal = 100.0 / _phases.length;
+    double running = 0.0;
+    for (int i = 0; i < _phases.length; i++) {
+      final double val = (i == _phases.length - 1)
+          ? double.parse((100.0 - running).toStringAsFixed(2))
+          : double.parse(equal.toStringAsFixed(2));
+      running += val;
+      _phases[i].weightageController.text =
+          val == val.roundToDouble() ? val.toInt().toString() : val.toString();
     }
   }
 
-  // Date Picker Function for Timeline
-  Future<void> _selectDate(BuildContext context, bool isStart) async {
-    final DateTime? picked = await showDatePicker(
+  double get _totalWeightage {
+    double sum = 0.0;
+    for (final p in _phases) {
+      sum += double.tryParse(p.weightageController.text.trim()) ?? 0.0;
+    }
+    return sum;
+  }
+
+  bool get _isWeightage100 => (_totalWeightage - 100.0).abs() <= 0.1;
+
+  void _addPhase() {
+    setState(() {
+      final phase = _PhaseVersionData();
+      if (_startDate != null) {
+        phase.startDate = _startDate;
+        phase.startDateController.text =
+            DateFormat('yyyy-MM-dd').format(_startDate!);
+      }
+      if (_endDate != null) {
+        phase.endDate = _endDate;
+        phase.endDateController.text =
+            DateFormat('yyyy-MM-dd').format(_endDate!);
+      }
+      _phases.add(phase);
+      _applyEqualDistribution();
+    });
+  }
+
+  void _removePhase(int index) {
+    if (_phases.length <= 1) return;
+    setState(() {
+      _phases[index].dispose();
+      _phases.removeAt(index);
+      _applyEqualDistribution();
+    });
+  }
+
+  Future<void> _pickMasterDate(bool isStart) async {
+    final initial = isStart
+        ? (_startDate ?? DateTime.now())
+        : (_endDate ?? _startDate ?? DateTime.now());
+    final picked = await showDatePicker(
       context: context,
-      initialDate: isStart
-          ? (_startDate ?? DateTime.now())
-          : (_endDate ?? _startDate ?? DateTime.now()),
+      initialDate: initial,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.primaryBlue,
-              onPrimary: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
     );
-
     if (picked != null) {
       setState(() {
         if (isStart) {
           _startDate = picked;
           _startDateController.text = DateFormat('yyyy-MM-dd').format(picked);
-          // If end date is before new start date, reset it
-          if (_endDate != null && _endDate!.isBefore(_startDate!)) {
-            _endDate = null;
-            _endDateController.text = '';
-          }
         } else {
           _endDate = picked;
           _endDateController.text = DateFormat('yyyy-MM-dd').format(picked);
         }
-        _validateTaskDates(); // Re-check task dates
       });
     }
   }
 
-  // Date Picker Function for Specific Task
-  Future<void> _selectTaskDate(
-      BuildContext context, TimelineTaskData task, bool isStart) async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: isStart
-          ? (task.plannedStartDate ?? _startDate ?? DateTime.now())
-          : (task.plannedEndDate ??
-              task.plannedStartDate ??
-              _startDate ??
-              DateTime.now()),
-      firstDate: _startDate ?? DateTime(2000),
-      lastDate: _endDate ?? DateTime(2100),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.primaryBlue,
-              onPrimary: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
+  Future<void> _pickPhaseDate(_PhaseVersionData phase, bool isStart) async {
+    final minDate = _startDate ?? DateTime(2000);
+    final maxDate = _endDate ?? DateTime(2100);
+    DateTime initial = isStart
+        ? (phase.startDate ?? _startDate ?? DateTime.now())
+        : (phase.endDate ?? phase.startDate ?? _endDate ?? DateTime.now());
 
+    if (initial.isBefore(minDate)) initial = minDate;
+    if (initial.isAfter(maxDate)) initial = maxDate;
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: minDate,
+      lastDate: maxDate,
+    );
     if (picked != null) {
       setState(() {
         if (isStart) {
-          task.plannedStartDate = picked;
-          task.plannedStartController.text =
+          phase.startDate = picked;
+          phase.startDateController.text =
               DateFormat('yyyy-MM-dd').format(picked);
-          if (task.plannedEndDate != null &&
-              task.plannedEndDate!.isBefore(task.plannedStartDate!)) {
-            task.plannedEndDate = null;
-            task.plannedEndController.text = '';
-          }
         } else {
-          task.plannedEndDate = picked;
-          task.plannedEndController.text =
+          phase.endDate = picked;
+          phase.endDateController.text =
               DateFormat('yyyy-MM-dd').format(picked);
         }
       });
     }
   }
 
-  // Logic to add a new Subtask Field
-  void _addSubtask(TimelineTaskData task) {
-    setState(() {
-      task.subtaskControllers.add(TextEditingController());
-    });
-  }
+  Future<void> _submit({required String targetStatus}) async {
+    if (_isSubmitting) return;
 
-  // Logic to add a new Task Card
-  void _addTask() {
-    setState(() {
-      _tasks.add(TimelineTaskData());
-    });
-  }
-
-  // Submit Timeline Logic
-  Future<void> _submitTimeline() async {
-    // 1. Basic Validation
-    if (_timelineNameController.text.trim().isEmpty) {
-      _showError("Please enter a timeline name.");
+    final name = _timelineNameController.text.trim();
+    if (name.isEmpty) {
+      _showError('Please enter a Master Timeline Name');
       return;
     }
     if (_startDate == null || _endDate == null) {
-      _showError("Please select both start and end dates.");
+      _showError('Please select Master Timeline Start and End dates');
       return;
     }
-    if (_endDate!.isBefore(_startDate!)) {
-      _showError("End date must be after start date.");
+    if (_startDate!.isAfter(_endDate!)) {
+      _showError('Master Start Date cannot be after End Date');
       return;
     }
 
-    // 2. Format Tasks Payload
-    List<Map<String, dynamic>> tasksPayload = [];
-    for (int i = 0; i < _tasks.length; i++) {
-      var t = _tasks[i];
-      if (t.taskNameController.text.trim().isEmpty) {
-        _showError("Task ${i + 1} must have a name.");
+    final List<Map<String, dynamic>> versionsPayload = [];
+    for (int i = 0; i < _phases.length; i++) {
+      final p = _phases[i];
+      final title = p.titleController.text.trim();
+      if (title.isEmpty) {
+        _showError('Please enter a title for Phase ${i + 1}');
         return;
       }
-      if (t.selectedYear == null ||
-          t.selectedMonth == null ||
-          t.selectedWeek == null) {
+      if (p.startDate == null || p.endDate == null) {
+        _showError('Please select Start and End dates for Phase ${i + 1}');
+        return;
+      }
+      if (p.startDate!.isAfter(p.endDate!)) {
+        _showError('Phase ${i + 1} Start Date cannot be after its End Date');
+        return;
+      }
+      if (p.startDate!.isBefore(_startDate!) || p.endDate!.isAfter(_endDate!)) {
         _showError(
-            "Please select Year, Month, and Week for '${t.taskNameController.text}'.");
+            'Phase ${i + 1} dates must fall within the Master Timeline boundaries');
         return;
       }
-
-      // Filter empty subtasks
-      List<Map<String, String>> validSubtasks = t.subtaskControllers
-          .map((c) => c.text.trim())
-          .where((text) => text.isNotEmpty)
-          .map((text) => {"description": text})
-          .toList();
-
-      tasksPayload.add({
-        "title": t.taskNameController.text.trim(),
-        if (t.descriptionController.text.trim().isNotEmpty)
-          "description": t.descriptionController.text.trim(),
-        "year": t.selectedYear,
-        "month": t.selectedMonth,
-        "week": t.selectedWeek,
-        "isCritical": t.isCritical,
-        "priority": t.priority,
-        "estimatedHours":
-            int.tryParse(t.estimatedHoursController.text.trim()) ?? 0,
-        if (t.plannedStartDate != null)
-          "plannedStartDate":
-              DateFormat('yyyy-MM-dd').format(t.plannedStartDate!),
-        if (t.plannedEndDate != null)
-          "plannedEndDate": DateFormat('yyyy-MM-dd').format(t.plannedEndDate!),
-        "subtasks": validSubtasks,
+      final w = double.tryParse(p.weightageController.text.trim()) ?? 0.0;
+      versionsPayload.add({
+        'versionNumber': i + 1,
+        'title': title,
+        'startDate': DateFormat('yyyy-MM-dd').format(p.startDate!),
+        'endDate': DateFormat('yyyy-MM-dd').format(p.endDate!),
+        'weightage': w,
+        if (p.notesController.text.trim().isNotEmpty)
+          'changesSummary': p.notesController.text.trim(),
       });
     }
 
-    // 3. Create Payload
-    final payload = {
-      "projectId": widget.projectId,
-      "name": _timelineNameController.text.trim(),
-      if (_timelineDescController.text.trim().isNotEmpty)
-        "description": _timelineDescController.text.trim(),
-      "startDate": DateFormat('yyyy-MM-dd').format(_startDate!),
-      "endDate": DateFormat('yyyy-MM-dd').format(_endDate!),
-      if (_versionCommentController.text.trim().isNotEmpty)
-        "versionComment": _versionCommentController.text.trim(),
-      "tasks": tasksPayload,
-    };
+    if (targetStatus == 'PENDING_APPROVAL') {
+      if (!_isWeightage100) {
+        _showError(
+            'Total Phase Weightage must equal 100% before submitting (currently ${_totalWeightage.toStringAsFixed(1)}%)');
+        return;
+      }
+      if (_selectedApproverId == null || _selectedApproverId!.isEmpty) {
+        _showError('Please select an Approver before submitting');
+        return;
+      }
+    }
 
-    // 4. Send Request via Controller
+    setState(() => _isSubmitting = true);
+
     try {
+      final payload = {
+        'projectId': widget.projectId,
+        'name': name,
+        if (_timelineDescController.text.trim().isNotEmpty)
+          'description': _timelineDescController.text.trim(),
+        'startDate': DateFormat('yyyy-MM-dd').format(_startDate!),
+        'endDate': DateFormat('yyyy-MM-dd').format(_endDate!),
+        'status': targetStatus,
+        if (_selectedApproverId != null && _selectedApproverId!.isNotEmpty)
+          'approverId': _selectedApproverId,
+        'versions': versionsPayload,
+      };
+
       await ref
           .read(timelineControllerProvider.notifier)
           .createTimeline(payload);
 
-      final state = ref.read(timelineControllerProvider);
-      if (state.hasError) {
-        _showError(state.error.toString());
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text("Timeline Created Successfully!"),
-                backgroundColor: AppColors.successGreen),
-          );
-          Navigator.pop(context); // Go back to Project Details
-        }
-      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            targetStatus == 'PENDING_APPROVAL'
+                ? 'Master Timeline submitted for approval!'
+                : 'Master Timeline saved as Draft!',
+          ),
+          backgroundColor: AppColors.successGreen,
+        ),
+      );
+      Navigator.pop(context, true);
     } catch (e) {
-      _showError(e.toString());
+      if (!mounted) return;
+      String msg = 'Failed to create Master Timeline';
+      if (e is DioException) {
+        msg = e.response?.data['message']?.toString() ?? msg;
+      }
+      _showError(msg);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
-  void _showError(String message) {
+  void _showError(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppColors.alertRed),
+      SnackBar(content: Text(msg), backgroundColor: AppColors.alertRed),
     );
-  }
-
-  String _getMonthName(int monthIndex) {
-    const months = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec"
-    ];
-    return months[monthIndex - 1];
   }
 
   @override
   Widget build(BuildContext context) {
-    // Watch loading state
-    final timelineState = ref.watch(timelineControllerProvider);
-    final isLoading = timelineState.isLoading;
+    final totalWeight = _totalWeightage;
+    final isExact100 = _isWeightage100;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -370,572 +383,423 @@ class _CreateTimelineScreenState extends ConsumerState<CreateTimelineScreen> {
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: const Icon(Icons.arrow_back, color: AppColors.textDark),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
-          "Create Timeline",
+          'Create Master Timeline',
           style: TextStyle(
-              color: Colors.black, fontSize: 18, fontWeight: FontWeight.bold),
+            color: AppColors.textDark,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildLabel("Timeline Name"),
-            _buildTextField(_timelineNameController, "E.g., Feb 2026 Plan11"),
+            // 1. MASTER TIMELINE HEADER
+            if (_projectName != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryBlue.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.apartment,
+                        size: 16, color: AppColors.primaryBlue),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Project: $_projectName',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
-            _buildLabel("Description"),
-            _buildTextField(_timelineDescController,
-                "E.g., Construction timeline for February 2026",
-                maxLines: 2),
+            _sectionHeader('1. Master Timeline Boundaries'),
+            const SizedBox(height: 10),
+            _fieldLabel('Master Timeline Name *'),
+            _textField(_timelineNameController,
+                hint: 'e.g., 2026–2041 Master Plan'),
+            const SizedBox(height: 12),
 
-            const SizedBox(height: 15),
-
-            // Dates Row
             Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel("Start date"),
-                      _buildDatePicker(_startDateController, true),
+                      _fieldLabel('Overall Start Date *'),
+                      _dateField(
+                        controller: _startDateController,
+                        onTap: () => _pickMasterDate(true),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 15),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel("End date"),
-                      _buildDatePicker(_endDateController, false),
+                      _fieldLabel('Overall End Date *'),
+                      _dateField(
+                        controller: _endDateController,
+                        onTap: () => _pickMasterDate(false),
+                      ),
                     ],
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 12),
 
-            const SizedBox(height: 10),
-            _buildLabel("Version Comment"),
-            _buildTextField(_versionCommentController,
-                "E.g., Initial setup with foundation work"),
-
-            const SizedBox(height: 25),
-            const Divider(thickness: 1.5, color: AppColors.lightGrey),
-            const SizedBox(height: 10),
-
-            const Text("Add tasks",
-                style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryBlue)),
-            if (_startDate == null || _endDate == null)
-              const Padding(
-                padding: EdgeInsets.only(top: 8.0),
-                child: Text(
-                    "Please select Timeline Start & End Dates first to enable scheduling.",
-                    style: TextStyle(fontSize: 13, color: AppColors.alertRed)),
-              ),
-            const SizedBox(height: 15),
-
-            // --- Dynamic Task List ---
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _tasks.length,
-              separatorBuilder: (c, i) => const SizedBox(height: 25),
-              itemBuilder: (context, index) {
-                return _buildTaskCard(_tasks[index], index);
-              },
+            _fieldLabel('Description / Scope Summary (Optional)'),
+            TextField(
+              controller: _timelineDescController,
+              maxLines: 2,
+              decoration: _inputDecoration(
+                  'Major deliverables or baseline assumptions...'),
             ),
+            const SizedBox(height: 22),
 
-            const SizedBox(height: 20),
-
-            // --- Add New Task Button ---
-            Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                    color: Colors.white,
+            // 2. PHASE VERSIONS LIST
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _sectionHeader('2. Phase Versions (${_phases.length})'),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isExact100
+                        ? Colors.green.withOpacity(0.12)
+                        : Colors.orange.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade200),
-                    boxShadow: [
-                      BoxShadow(
-                          color: Colors.black.withOpacity(0.05),
-                          blurRadius: 5,
-                          offset: const Offset(0, 2))
-                    ]),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildLabel("Task Name"),
-                      InkWell(
-                        onTap: _addTask,
-                        child: _buildDashedButton("Add another task"),
-                      ),
-                    ])),
-
-            const SizedBox(height: 40),
-
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: isLoading ? null : _submitTimeline,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlue,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25),
+                    border: Border.all(
+                      color: isExact100 ? Colors.green : Colors.orange,
+                    ),
                   ),
-                  elevation: 0,
-                ),
-                child: isLoading
-                    ? const SizedBox(
-                        height: 24,
-                        width: 24,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
-                    : const Text(
-                        "Create Timeline",
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 40),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // --- Widget Builders ---
-
-  Widget _buildTaskCard(TimelineTaskData task, int taskIndex) {
-    final availableYears = _getAvailableYears();
-    final availableMonths = _getAvailableMonths(task.selectedYear);
-    final isDateLocked = _startDate == null || _endDate == null;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-          color: Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade300),
-          boxShadow: [
-            BoxShadow(
-                color: Colors.black.withOpacity(0.02),
-                blurRadius: 3,
-                offset: const Offset(0, 1))
-          ]),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text("Task ${taskIndex + 1}",
-                  style: const TextStyle(
+                  child: Text(
+                    'Total Weightage: ${totalWeight.toStringAsFixed(totalWeight == totalWeight.roundToDouble() ? 0 : 1)}%',
+                    style: TextStyle(
+                      fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: AppColors.primaryBlue)),
-              if (taskIndex > 0)
-                IconButton(
-                  icon: const Icon(Icons.close,
-                      color: AppColors.alertRed, size: 20),
-                  onPressed: () => setState(() => _tasks.removeAt(taskIndex)),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                )
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          _buildLabel("Task Title"),
-          _buildTextField(task.taskNameController, "E.g., Excavation Work"),
-
-          _buildLabel("Description"),
-          _buildTextField(task.descriptionController,
-              "E.g., Site excavation and preparation",
-              maxLines: 2),
-
-          const SizedBox(height: 15),
-
-          // Scheduling Row (Year, Month, Week)
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Year"),
-                    _buildDropdown<int>(
-                      items: availableYears,
-                      selectedValue: task.selectedYear,
-                      labelBuilder: (y) => y.toString(),
-                      onChanged: isDateLocked
-                          ? null
-                          : (val) {
-                              setState(() {
-                                task.selectedYear = val;
-                                task.selectedMonth =
-                                    null; // reset month when year changes
-                              });
-                            },
+                      color: isExact100
+                          ? Colors.green.shade800
+                          : Colors.orange.shade900,
                     ),
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
+              ],
+            ),
+            const SizedBox(height: 6),
+
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Auto-Distribute Equally',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+                Switch(
+                  value: _autoDistribute,
+                  activeThumbColor: AppColors.primaryBlue,
+                  onChanged: (val) {
+                    setState(() {
+                      _autoDistribute = val;
+                      if (val) _applyEqualDistribution();
+                    });
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            ..._phases.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final phase = entry.value;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildLabel("Month"),
-                    _buildDropdown<int>(
-                      items: availableMonths,
-                      selectedValue: task.selectedMonth,
-                      labelBuilder: (m) => _getMonthName(m),
-                      onChanged: (isDateLocked || task.selectedYear == null)
-                          ? null
-                          : (val) {
-                              setState(() => task.selectedMonth = val);
-                            },
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryBlue.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'Phase / Version v${idx + 1}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primaryBlue,
+                            ),
+                          ),
+                        ),
+                        if (_phases.length > 1)
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline,
+                                color: AppColors.alertRed, size: 20),
+                            onPressed: () => _removePhase(idx),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                          ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Week"),
-                    _buildDropdown<int>(
-                      items: _weeks,
-                      selectedValue: task.selectedWeek,
-                      labelBuilder: (w) => "Wk $w",
-                      onChanged: (val) =>
-                          setState(() => task.selectedWeek = val),
+                    const SizedBox(height: 10),
+                    _fieldLabel('Phase Title *'),
+                    _textField(
+                      phase.titleController,
+                      hint: 'e.g., Phase ${idx + 1}: Excavation & Foundation',
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 15),
-
-          // Priority, Estimated Hours, and Critical flag
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Priority"),
-                    _buildDropdown<String>(
-                      items: _priorities,
-                      selectedValue: task.priority,
-                      labelBuilder: (p) => p,
-                      onChanged: (val) => setState(() => task.priority = val!),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _fieldLabel('Start Date *'),
+                              _dateField(
+                                controller: phase.startDateController,
+                                onTap: () => _pickPhaseDate(phase, true),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _fieldLabel('End Date *'),
+                              _dateField(
+                                controller: phase.endDateController,
+                                onTap: () => _pickPhaseDate(phase, false),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 15),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Estimated Hours"),
-                    _buildTextField(task.estimatedHoursController, "E.g., 40",
-                        inputType: TextInputType.number),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 10),
-
-          CheckboxListTile(
-            title: const Text("Is this a Critical Task?",
-                style: TextStyle(fontSize: 14)),
-            value: task.isCritical,
-            onChanged: (val) => setState(() => task.isCritical = val ?? false),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            activeColor: AppColors.alertRed,
-            dense: true,
-          ),
-
-          const SizedBox(height: 10),
-
-          // Planned Start & End Dates (Optional but explicitly handled in payload)
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Planned Start (Optional)"),
-                    _buildTaskDatePicker(
-                        task, task.plannedStartController, true),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 15),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildLabel("Planned End (Optional)"),
-                    _buildTaskDatePicker(
-                        task, task.plannedEndController, false),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 20),
-          const Divider(color: AppColors.lightGrey),
-          const Text("Subtasks",
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 10),
-
-          // Dynamic Subtasks List (Side-by-Side Layout)
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: task.subtaskControllers.length,
-            itemBuilder: (context, index) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12.0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 80,
-                      child: Text(
-                        "Subtask ${index + 1}",
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.black87),
-                      ),
+                    const SizedBox(height: 10),
+                    _fieldLabel('Project Contribution Weightage (%) *'),
+                    TextField(
+                      controller: phase.weightageController,
+                      enabled: !_autoDistribute,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      decoration: _inputDecoration('e.g., 35'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _buildTextField(task.subtaskControllers[index],
-                          "Subtask description"),
+                    const SizedBox(height: 10),
+                    _fieldLabel('Phase Scope / Notes (Optional)'),
+                    TextField(
+                      controller: phase.notesController,
+                      maxLines: 2,
+                      decoration: _inputDecoration(
+                          'What defines completion for this phase...'),
                     ),
-                    if (index > 0)
-                      IconButton(
-                        icon: const Icon(Icons.remove_circle_outline,
-                            color: AppColors.alertRed, size: 20),
-                        onPressed: () {
-                          setState(() {
-                            task.subtaskControllers[index].dispose();
-                            task.subtaskControllers.removeAt(index);
-                          });
-                        },
-                      )
                   ],
                 ),
               );
-            },
-          ),
+            }),
 
-          // Add Next Subtask Button
-          Row(
-            children: [
-              SizedBox(
-                width: 80,
-                child: Text(
-                  "Subtask ${task.subtaskControllers.length + 1}",
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.black54),
+            OutlinedButton.icon(
+              onPressed: _addPhase,
+              icon: const Icon(Icons.add_circle_outline,
+                  color: AppColors.primaryBlue),
+              label: const Text(
+                'Add Phase / Version (+)',
+                style: TextStyle(
+                  color: AppColors.primaryBlue,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: InkWell(
-                  onTap: () => _addSubtask(task),
-                  child: _buildDashedButton(""),
-                ),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 46),
+                side: const BorderSide(color: AppColors.primaryBlue),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
               ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLabel(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 6),
-      child: Text(
-        text,
-        style: const TextStyle(
-            fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87),
-      ),
-    );
-  }
-
-  Widget _buildTextField(TextEditingController controller, String hint,
-      {TextInputType inputType = TextInputType.text, int maxLines = 1}) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF0D6EFD).withOpacity(0.3)),
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: inputType,
-        maxLines: maxLines,
-        style: const TextStyle(fontSize: 14),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle:
-              TextStyle(color: Colors.blue.withOpacity(0.3), fontSize: 13),
-          border: InputBorder.none,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDropdown<T>({
-    required List<T> items,
-    required T? selectedValue,
-    required String Function(T) labelBuilder,
-    required ValueChanged<T?>? onChanged,
-  }) {
-    bool isDisabled = onChanged == null;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: isDisabled ? Colors.grey.shade100 : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-            color: isDisabled
-                ? Colors.grey.shade300
-                : const Color(0xFF0D6EFD).withOpacity(0.3)),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: selectedValue,
-          hint: Text("Select",
-              style:
-                  TextStyle(color: Colors.blue.withOpacity(0.3), fontSize: 13)),
-          isExpanded: true,
-          icon: Icon(Icons.keyboard_arrow_down,
-              color: isDisabled ? Colors.grey : const Color(0xFF0D6EFD),
-              size: 20),
-          items: items.map((T value) {
-            return DropdownMenuItem<T>(
-              value: value,
-              child: Text(labelBuilder(value),
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: isDisabled ? Colors.grey : Colors.black)),
-            );
-          }).toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDatePicker(TextEditingController controller, bool isStart) {
-    return GestureDetector(
-      onTap: () => _selectDate(context, isStart),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFF0D6EFD).withOpacity(0.3)),
-        ),
-        child: AbsorbPointer(
-          child: TextField(
-            controller: controller,
-            style: const TextStyle(fontSize: 14),
-            decoration: const InputDecoration(
-              hintText: "YYYY-MM-DD",
-              border: InputBorder.none,
-              contentPadding:
-                  EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              suffixIcon: Icon(Icons.calendar_month_outlined,
-                  color: Color(0xFF0D6EFD), size: 20),
             ),
-          ),
-        ),
-      ),
-    );
-  }
+            const SizedBox(height: 22),
 
-  Widget _buildTaskDatePicker(
-      TimelineTaskData task, TextEditingController controller, bool isStart) {
-    return GestureDetector(
-      onTap: () => _selectTaskDate(context, task, isStart),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFF0D6EFD).withOpacity(0.3)),
-        ),
-        child: AbsorbPointer(
-          child: TextField(
-            controller: controller,
-            style: const TextStyle(fontSize: 14),
-            decoration: const InputDecoration(
-              hintText: "YYYY-MM-DD",
-              border: InputBorder.none,
-              contentPadding:
-                  EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              suffixIcon: Icon(Icons.calendar_month_outlined,
-                  color: Color(0xFF0D6EFD), size: 20),
+            // 3. APPROVER SELECTION & SUBMISSION
+            _sectionHeader('3. Approval & Submission'),
+            const SizedBox(height: 10),
+            _fieldLabel('Select Approver (Required for Submission)'),
+            _isLoadingApprovers
+                ? const LinearProgressIndicator()
+                : Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                          color: AppColors.primaryBlue.withOpacity(0.4)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedApproverId,
+                        isExpanded: true,
+                        hint: const Text('Select Approver',
+                            style: TextStyle(fontSize: 13)),
+                        items: _approvers.map((u) {
+                          return DropdownMenuItem<String>(
+                            value: u['id']?.toString(),
+                            child: Text(
+                              '${u['name'] ?? 'User'} (${u['userType'] ?? 'Staff'})',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (val) =>
+                            setState(() => _selectedApproverId = val),
+                      ),
+                    ),
+                  ),
+            const SizedBox(height: 24),
+
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => _submit(targetStatus: 'DRAFT'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      side: const BorderSide(color: AppColors.primaryBlue),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24)),
+                    ),
+                    child: const Text(
+                      'Save as Draft',
+                      style: TextStyle(
+                        color: AppColors.primaryBlue,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => _submit(targetStatus: 'PENDING_APPROVAL'),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      backgroundColor: AppColors.primaryBlue,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24)),
+                    ),
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                                color: Colors.white, strokeWidth: 2),
+                          )
+                        : const Text(
+                            'Submit for Approval',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDashedButton(String text) {
-    return Container(
-        width: double.infinity,
-        height: 45, // Matches text field height approx
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-              color: const Color(0xFF0D6EFD), style: BorderStyle.solid),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (text.isNotEmpty) ...[
-              Text(text,
-                  style: const TextStyle(
-                      color: AppColors.primaryBlue,
-                      fontWeight: FontWeight.w500)),
-              const SizedBox(width: 10),
-            ],
-            const Icon(Icons.add_circle_outline, color: Color(0xFF0D6EFD)),
+            const SizedBox(height: 30),
           ],
-        ));
+        ),
+      ),
+    );
   }
+
+  Widget _sectionHeader(String title) => Text(
+        title,
+        style: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w800,
+          color: AppColors.textDark,
+        ),
+      );
+
+  Widget _fieldLabel(String label) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Colors.black87,
+          ),
+        ),
+      );
+
+  InputDecoration _inputDecoration(String hint) => InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 13, color: Colors.black38),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: AppColors.primaryBlue.withOpacity(0.4)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.primaryBlue),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+      );
+
+  Widget _textField(TextEditingController ctrl, {required String hint}) =>
+      TextField(controller: ctrl, decoration: _inputDecoration(hint));
+
+  Widget _dateField({
+    required TextEditingController controller,
+    required VoidCallback onTap,
+  }) =>
+      TextField(
+        controller: controller,
+        readOnly: true,
+        onTap: onTap,
+        decoration: _inputDecoration('YYYY-MM-DD').copyWith(
+          suffixIcon: const Icon(Icons.calendar_today_outlined,
+              size: 18, color: AppColors.primaryBlue),
+        ),
+      );
 }

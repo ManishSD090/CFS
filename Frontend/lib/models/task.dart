@@ -188,6 +188,8 @@ class Subtask {
   final bool isCompleted;
   final String taskId;
   final int? order;
+  final double weightage;
+  final double progress;
   final String? createdById;
   final User? createdBy;
   final DateTime createdAt;
@@ -202,6 +204,8 @@ class Subtask {
     required this.isCompleted,
     required this.taskId,
     this.order,
+    this.weightage = 0.0,
+    this.progress = 0.0,
     this.createdById,
     this.createdBy,
     required this.createdAt,
@@ -215,6 +219,8 @@ class Subtask {
     bool? isCompleted,
     String? taskId,
     int? order,
+    double? weightage,
+    double? progress,
     String? createdById,
     User? createdBy,
     DateTime? createdAt,
@@ -227,6 +233,8 @@ class Subtask {
       isCompleted: isCompleted ?? this.isCompleted,
       taskId: taskId ?? this.taskId,
       order: order ?? this.order,
+      weightage: weightage ?? this.weightage,
+      progress: progress ?? this.progress,
       createdById: createdById ?? this.createdById,
       createdBy: createdBy ?? this.createdBy,
       createdAt: createdAt ?? this.createdAt,
@@ -243,6 +251,8 @@ class Subtask {
       // Safe fallback: the backend omits this inside nested queries
       taskId: json['taskId'] as String? ?? '',
       order: json['order'] as int?,
+      weightage: (json['weightage'] as num?)?.toDouble() ?? 0.0,
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
       createdById: json['createdById'] as String?,
       createdBy:
           json['createdBy'] != null ? User.fromJson(json['createdBy']) : null,
@@ -264,6 +274,8 @@ class Subtask {
       'isCompleted': isCompleted,
       'taskId': taskId,
       'order': order,
+      'weightage': weightage,
+      'progress': progress,
       'createdById': createdById,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),

@@ -254,8 +254,22 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
     );
   }
 
+  double get _allocatedTaskWeight {
+    final tasks = _timeline?.timelineTasks ?? [];
+    final versionTasks = _selectedVersionId == null
+        ? tasks
+        : tasks.where((t) => t.timelineVersionId == _selectedVersionId);
+    return versionTasks.fold<double>(0.0, (sum, t) => sum + t.weightage);
+  }
+
+  double get _remainingTaskWeight =>
+      (100.0 - _allocatedTaskWeight).clamp(0.0, 100.0);
+
   void _openTaskEditor({TimelineTask? task}) {
     if (_timeline == null) return;
+    final double maxAllowed = task != null
+        ? (_remainingTaskWeight + task.weightage).clamp(0.0, 100.0)
+        : _remainingTaskWeight;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -264,6 +278,7 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
           existingTask: task,
           selectedVersionId:
               _selectedVersionId, // Pass the currently selected version ID
+          maxAllowedWeight: maxAllowed,
           onSaved: () => _loadTimelineData(),
         ),
       ),
@@ -367,11 +382,36 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
                       _buildVersionDetailCard(),
                       const SizedBox(height: 30),
                     ],
-                    const Text("Scheduled Tasks",
-                        style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primaryBlue)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text("Scheduled Tasks",
+                            style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primaryBlue)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _remainingTaskWeight <= 0.01
+                                ? Colors.green.withOpacity(0.12)
+                                : AppColors.primaryBlue.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            "Assigned: ${_allocatedTaskWeight.toStringAsFixed(0)}% • Left: ${_remainingTaskWeight.toStringAsFixed(0)}%",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: _remainingTaskWeight <= 0.01
+                                  ? Colors.green.shade800
+                                  : AppColors.primaryBlue,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 15),
                     if (_timeline!.timelineTasks == null ||
                         _timeline!.timelineTasks!.isEmpty)
@@ -419,6 +459,9 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
         const SizedBox(height: 12),
         _buildInfoRow(Icons.calendar_today,
             "${DateFormat('dd MMM yyyy').format(_timeline!.startDate)} - ${DateFormat('dd MMM yyyy').format(_timeline!.endDate)}"),
+        const SizedBox(height: 6),
+        _buildInfoRow(Icons.pie_chart_outline,
+            "Overall Progress: ${_timeline!.overallProgress.toStringAsFixed(1)}%"),
       ]),
     );
   }
@@ -437,6 +480,36 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
                       fontSize: 16, fontWeight: FontWeight.bold))),
           _buildVersionStatusChip(v.status),
         ]),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.primaryBlue.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.2)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "Master Weight: ${v.weightage.toStringAsFixed(v.weightage == v.weightage.roundToDouble() ? 0 : 1)}%",
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.primaryBlue,
+                ),
+              ),
+              Text(
+                "Phase Progress: ${v.progress.toStringAsFixed(1)}%",
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textDark,
+                ),
+              ),
+            ],
+          ),
+        ),
         if (v.description?.isNotEmpty == true) ...[
           const SizedBox(height: 6),
           Text(v.description!,
@@ -643,6 +716,18 @@ class _EditTimelineScreenState extends ConsumerState<EditTimelineScreen> {
                       child: Text(tt.task?.title ?? 'Task',
                           style: const TextStyle(
                               fontSize: 14, fontWeight: FontWeight.w500))),
+                  Container(
+                      margin: const EdgeInsets.only(left: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(4)),
+                      child: Text("${tt.weightage.toStringAsFixed(0)}%",
+                          style: const TextStyle(
+                              fontSize: 10,
+                              color: AppColors.primaryBlue,
+                              fontWeight: FontWeight.bold))),
                   if (tt.isCritical)
                     Container(
                         margin: const EdgeInsets.only(left: 8),
@@ -1027,12 +1112,14 @@ class _TaskFormScreen extends ConsumerStatefulWidget {
   final Timeline timeline;
   final TimelineTask? existingTask;
   final String? selectedVersionId; // New: Pass selected version ID from parent
+  final double maxAllowedWeight;
   final VoidCallback onSaved;
 
   const _TaskFormScreen(
       {required this.timeline,
       this.existingTask,
       this.selectedVersionId,
+      this.maxAllowedWeight = 100.0,
       required this.onSaved});
 
   @override
@@ -1043,8 +1130,10 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
   late TextEditingController _titleCtrl;
   late TextEditingController _descCtrl;
   late TextEditingController _hoursCtrl;
+  late TextEditingController _weightageCtrl;
   late TextEditingController _pStartCtrl;
   late TextEditingController _pEndCtrl;
+  bool _autoDistributeSubtasks = true;
   int? _selectedYear;
   int? _selectedMonth;
   int? _selectedWeek;
@@ -1067,6 +1156,15 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
 
     _hoursCtrl =
         TextEditingController(text: t?.task?.estimatedHours?.toString() ?? '');
+    final initialWeight = t != null
+        ? t.weightage
+        : widget.maxAllowedWeight;
+    _weightageCtrl = TextEditingController(
+        text: initialWeight > 0
+            ? (initialWeight == initialWeight.roundToDouble()
+                ? initialWeight.toInt().toString()
+                : initialWeight.toStringAsFixed(1))
+            : '0');
 
     _selectedYear = t?.year;
     _selectedMonth = t?.month;
@@ -1084,12 +1182,61 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
 
     if (t?.task?.subtasks != null && t!.task!.subtasks!.isNotEmpty) {
       _subtasks.clear();
+      final hasManualWeights = t.task!.subtasks!.any((s) => s.weightage > 0);
+      _autoDistributeSubtasks = !hasManualWeights;
       for (var sub in t.task!.subtasks!) {
-        _subtasks.add(SubtaskData(id: sub.id, text: sub.description));
+        _subtasks.add(SubtaskData(
+          id: sub.id,
+          text: sub.description,
+          weightage: sub.weightage,
+        ));
       }
+      if (_autoDistributeSubtasks) _applyEqualSubtaskWeights();
     } else {
-      _subtasks.add(SubtaskData(text: ''));
+      _subtasks.add(SubtaskData(text: '', weightage: 100));
     }
+  }
+
+  void _applyEqualSubtaskWeights() {
+    if (!_autoDistributeSubtasks || _subtasks.isEmpty) return;
+    final equal = 100.0 / _subtasks.length;
+    double running = 0.0;
+    for (int i = 0; i < _subtasks.length; i++) {
+      final double val = (i == _subtasks.length - 1)
+          ? double.parse((100.0 - running).toStringAsFixed(2))
+          : double.parse(equal.toStringAsFixed(2));
+      running += val;
+      _subtasks[i].weightageController.text =
+          val == val.roundToDouble() ? val.toInt().toString() : val.toString();
+    }
+  }
+
+  double get _totalSubtaskWeight {
+    double sum = 0.0;
+    for (final s in _subtasks) {
+      sum += double.tryParse(s.weightageController.text.trim()) ?? 0.0;
+    }
+    return sum;
+  }
+
+  void _onSubtaskWeightChanged(int index, String val) {
+    final entered = double.tryParse(val.trim()) ?? 0.0;
+    double otherSum = 0.0;
+    for (int i = 0; i < _subtasks.length; i++) {
+      if (i == index) continue;
+      otherSum +=
+          double.tryParse(_subtasks[i].weightageController.text.trim()) ?? 0.0;
+    }
+    final maxAllowed = (100.0 - otherSum).clamp(0.0, 100.0);
+    if (entered > maxAllowed) {
+      final formatted = maxAllowed == maxAllowed.roundToDouble()
+          ? maxAllowed.toInt().toString()
+          : maxAllowed.toStringAsFixed(1);
+      _subtasks[index].weightageController.text = formatted;
+      _subtasks[index].weightageController.selection =
+          TextSelection.fromPosition(TextPosition(offset: formatted.length));
+    }
+    setState(() {});
   }
 
   @override
@@ -1097,6 +1244,7 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
     _titleCtrl.dispose();
     _descCtrl.dispose();
     _hoursCtrl.dispose();
+    _weightageCtrl.dispose();
     _pStartCtrl.dispose();
     _pEndCtrl.dispose();
     for (var sub in _subtasks) {
@@ -1169,9 +1317,34 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
         .where((s) => s.controller.text.trim().isNotEmpty)
         .map((s) => {
               if (s.id != null) "id": s.id,
-              "description": s.controller.text.trim()
+              "description": s.controller.text.trim(),
+              "weightage":
+                  double.tryParse(s.weightageController.text.trim()) ?? 0.0,
             })
         .toList();
+
+    if (validSubtasks.isNotEmpty) {
+      final subSum = validSubtasks.fold<double>(
+          0.0, (acc, s) => acc + (s['weightage'] as double));
+      if (subSum > 100.01) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                "Total Subtask weightage (${subSum.toStringAsFixed(1)}%) cannot exceed 100%"),
+            backgroundColor: AppColors.alertRed));
+        setState(() => _isSaving = false);
+        return;
+      }
+    }
+
+    final taskWeight = double.tryParse(_weightageCtrl.text.trim()) ?? 0.0;
+    if (taskWeight < 0 || taskWeight > widget.maxAllowedWeight + 0.01) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              "Task weightage cannot exceed remaining phase weightage (${widget.maxAllowedWeight.toStringAsFixed(0)}%)"),
+          backgroundColor: AppColors.alertRed));
+      setState(() => _isSaving = false);
+      return;
+    }
 
     try {
       final String hoursText = _hoursCtrl.text.trim();
@@ -1190,6 +1363,7 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
         "notes": _descCtrl.text.trim(),
         "title": _titleCtrl.text.trim(),
         "priority": _priority,
+        "weightage": taskWeight,
         "subtasks": validSubtasks
       };
 
@@ -1316,6 +1490,48 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
                       inputType: TextInputType.number)
                 ]))
           ]),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _buildLabel("Task Weightage (% of Phase)"),
+              Text(
+                "Remaining: ${widget.maxAllowedWeight.toStringAsFixed(0)}%",
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: widget.maxAllowedWeight <= 0
+                      ? AppColors.alertRed
+                      : AppColors.primaryBlue,
+                ),
+              ),
+            ],
+          ),
+          TextField(
+            controller: _weightageCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (val) {
+              final entered = double.tryParse(val.trim()) ?? 0.0;
+              if (entered > widget.maxAllowedWeight) {
+                final formatted = widget.maxAllowedWeight ==
+                        widget.maxAllowedWeight.roundToDouble()
+                    ? widget.maxAllowedWeight.toInt().toString()
+                    : widget.maxAllowedWeight.toStringAsFixed(1);
+                _weightageCtrl.text = formatted;
+                _weightageCtrl.selection = TextSelection.fromPosition(
+                    TextPosition(offset: formatted.length));
+              }
+            },
+            decoration: InputDecoration(
+              hintText:
+                  "Max ${widget.maxAllowedWeight.toStringAsFixed(0)}% remaining",
+              suffixText: "%",
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
           const SizedBox(height: 10),
           CheckboxListTile(
               title: const Text("Is Critical Task?",
@@ -1334,9 +1550,50 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
           ]),
           const SizedBox(height: 25),
           const Divider(),
-          const Text("Subtasks",
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text("Subtasks",
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (_totalSubtaskWeight - 100).abs() <= 0.1
+                      ? Colors.green.withOpacity(0.12)
+                      : Colors.orange.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  "Total: ${_totalSubtaskWeight.toStringAsFixed(0)}%",
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: (_totalSubtaskWeight - 100).abs() <= 0.1
+                        ? Colors.green.shade800
+                        : Colors.orange.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text("Auto-Distribute Subtask %",
+                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+              Switch(
+                value: _autoDistributeSubtasks,
+                activeColor: AppColors.primaryBlue,
+                onChanged: (val) {
+                  setState(() {
+                    _autoDistributeSubtasks = val;
+                    if (val) _applyEqualSubtaskWeights();
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           ListView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -1345,22 +1602,62 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Row(children: [
                     Expanded(
+                        flex: 3,
                         child: _buildTextField(_subtasks[index].controller,
                             "Subtask description")),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 78,
+                      child: TextField(
+                        controller: _subtasks[index].weightageController,
+                        enabled: !_autoDistributeSubtasks,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        onChanged: (val) => _onSubtaskWeightChanged(index, val),
+                        decoration: InputDecoration(
+                          hintText: "%",
+                          suffixText: "%",
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 12),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ),
                     IconButton(
                         icon: const Icon(Icons.remove_circle_outline,
                             color: AppColors.alertRed),
                         onPressed: () => setState(() {
                               _subtasks[index].dispose();
                               _subtasks.removeAt(index);
+                              _applyEqualSubtaskWeights();
                             }))
                   ]))),
-          TextButton.icon(
-              onPressed: () =>
-                  setState(() => _subtasks.add(SubtaskData(text: ""))),
-              icon: const Icon(Icons.add, color: AppColors.primaryBlue),
-              label: const Text("Add Subtask",
-                  style: TextStyle(color: AppColors.primaryBlue))),
+          if (_autoDistributeSubtasks || _totalSubtaskWeight < 99.99)
+            TextButton.icon(
+                onPressed: () => setState(() {
+                      final remaining =
+                          (100.0 - _totalSubtaskWeight).clamp(0.0, 100.0);
+                      _subtasks.add(SubtaskData(
+                        text: "",
+                        weightage: _autoDistributeSubtasks ? 0 : remaining,
+                      ));
+                      _applyEqualSubtaskWeights();
+                    }),
+                icon: const Icon(Icons.add, color: AppColors.primaryBlue),
+                label: const Text("Add Subtask",
+                    style: TextStyle(color: AppColors.primaryBlue)))
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                "100% allocated across ${_subtasks.length} subtasks",
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.green.shade700,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
           const SizedBox(height: 40),
           SizedBox(
               width: double.infinity,
@@ -1456,9 +1753,17 @@ class _TaskFormScreenState extends ConsumerState<_TaskFormScreen> {
 class SubtaskData {
   final String? id;
   final TextEditingController controller;
-  SubtaskData({this.id, String text = ''})
-      : controller = TextEditingController(text: text);
+  final TextEditingController weightageController;
+  SubtaskData({this.id, String text = '', double weightage = 0})
+      : controller = TextEditingController(text: text),
+        weightageController = TextEditingController(
+            text: weightage > 0
+                ? (weightage == weightage.roundToDouble()
+                    ? weightage.toInt().toString()
+                    : weightage.toString())
+                : '0');
   void dispose() {
     controller.dispose();
+    weightageController.dispose();
   }
 }

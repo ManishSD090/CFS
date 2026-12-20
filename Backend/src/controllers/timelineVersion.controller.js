@@ -1,5 +1,9 @@
 import prisma from '../config/database.js';
 import { checkUserPermission } from '../utils/permission.util.js';
+import {
+  validateSiblingWeightages,
+  recalculateMasterTimelineProgress,
+} from '../services/timelineProgress.service.js';
 
 
 // Helper function to check timeline permissions (following your exact pattern)
@@ -51,9 +55,11 @@ export const createTimelineVersion = async (req, res) => {
     const { id: timelineId } = req.params;
     const {
       name,
+      title,
       description,
       startDate,
       endDate,
+      weightage = 0,
       changesSummary,
       copyFromVersion,
       isBaseline = false,
@@ -139,6 +145,22 @@ export const createTimelineVersion = async (req, res) => {
       select: { versionNumber: true },
     });
 
+    // Validate sibling phase weightages
+    const existingVersions = await prisma.timelineVersion.findMany({
+      where: { timelineId, status: { not: 'ARCHIVED' } },
+      select: { weightage: true },
+    });
+    const weightCheck = validateSiblingWeightages(
+      [...existingVersions, { weightage: Number(weightage) || 0 }],
+      'phase version'
+    );
+    if (!weightCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: weightCheck.message,
+      });
+    }
+
     const newVersionNumber = (currentVersion?.versionNumber || 0) + 1;
 
     const newVersion = await prisma.$transaction(async (tx) => {
@@ -147,10 +169,13 @@ export const createTimelineVersion = async (req, res) => {
         data: {
           timelineId,
           versionNumber: newVersionNumber,
-          name: name || `Version ${newVersionNumber}`,
+          name: name || title || `Phase ${newVersionNumber}`,
+          title: title || name || `Phase ${newVersionNumber}`,
           description,
           startDate: parsedStartDate,
           endDate: parsedEndDate,
+          weightage: Number(weightage) || 0,
+          progress: 0,
           status: 'DRAFT',
           isBaseline,
           changesSummary,
@@ -237,6 +262,8 @@ export const createTimelineVersion = async (req, res) => {
 
       return version;
     });
+
+    await recalculateMasterTimelineProgress(timelineId);
 
     // Log activity
     await prisma.auditLog.create({
@@ -546,10 +573,10 @@ export const updateTimelineVersion = async (req, res) => {
     }
 
     // Check if version can be updated
-    if (version.status !== 'DRAFT') {
+    if (!['DRAFT', 'REJECTED'].includes(version.status)) {
       return res.status(400).json({
         success: false,
-        message: `Only DRAFT versions can be updated. Current status: ${version.status}`,
+        message: `Only DRAFT or REJECTED versions can be updated. Current status: ${version.status}`,
       });
     }
 
@@ -596,6 +623,25 @@ export const updateTimelineVersion = async (req, res) => {
     delete updates.status; // Status must be updated via approval endpoints
     delete updates.isBaseline; // Must be updated via setVersionAsBaseline
     delete updates.createdById;
+    delete updates.progress;
+
+    if (updates.weightage !== undefined) {
+      updates.weightage = Number(updates.weightage) || 0;
+      const siblingVersions = await prisma.timelineVersion.findMany({
+        where: { timelineId, id: { not: version.id }, status: { not: 'ARCHIVED' } },
+        select: { weightage: true },
+      });
+      const weightCheck = validateSiblingWeightages(
+        [...siblingVersions, { weightage: updates.weightage }],
+        'phase version'
+      );
+      if (!weightCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: weightCheck.message,
+        });
+      }
+    }
 
     const updatedVersion = await prisma.$transaction(async (tx) => {
       const oldVersion = { ...version };
@@ -995,10 +1041,10 @@ export const submitVersionForApproval = async (req, res) => {
     }
 
     // Check if version can be submitted
-    if (version.status !== 'DRAFT') {
+    if (!['DRAFT', 'REJECTED', 'APPROVED'].includes(version.status)) {
       return res.status(400).json({
         success: false,
-        message: `Only DRAFT versions can be submitted. Current status: ${version.status}`,
+        message: `Only DRAFT, REJECTED, or APPROVED phase versions can be submitted. Current status: ${version.status}`,
       });
     }
 

@@ -15,6 +15,7 @@ class Timeline {
   final DateTime endDate;
   final TimelineStatus status;
   final int currentVersion;
+  final double overallProgress;
   final bool isCurrent;
   final bool isBaseline;
 
@@ -53,6 +54,7 @@ class Timeline {
     required this.endDate,
     required this.status,
     this.currentVersion = 1,
+    this.overallProgress = 0.0,
     this.isCurrent = true,
     this.isBaseline = false,
     this.approvedById,
@@ -85,6 +87,7 @@ class Timeline {
     DateTime? endDate,
     TimelineStatus? status,
     int? currentVersion,
+    double? overallProgress,
     bool? isCurrent,
     bool? isBaseline,
     String? approvedById,
@@ -116,6 +119,7 @@ class Timeline {
       endDate: endDate ?? this.endDate,
       status: status ?? this.status,
       currentVersion: currentVersion ?? this.currentVersion,
+      overallProgress: overallProgress ?? this.overallProgress,
       isCurrent: isCurrent ?? this.isCurrent,
       isBaseline: isBaseline ?? this.isBaseline,
       approvedById: approvedById ?? this.approvedById,
@@ -157,6 +161,7 @@ class Timeline {
           : DateTime.now(),
       status: TimelineStatus.fromJson(json['status']),
       currentVersion: json['currentVersion'] as int? ?? 1,
+      overallProgress: (json['overallProgress'] as num?)?.toDouble() ?? 0.0,
       isCurrent: json['isCurrent'] as bool? ?? true,
       isBaseline: json['isBaseline'] as bool? ?? false,
       approvedById: json['approvedById'] as String?,
@@ -213,6 +218,7 @@ class Timeline {
       'endDate': endDate.toIso8601String(),
       'status': status.toJson(),
       'currentVersion': currentVersion,
+      'overallProgress': overallProgress,
       'isCurrent': isCurrent,
       'isBaseline': isBaseline,
       'approvedById': approvedById,
@@ -243,9 +249,12 @@ class TimelineVersion {
   final String timelineId;
   final int versionNumber;
   final String name;
+  final String? title;
   final String? description;
   final DateTime startDate;
   final DateTime endDate;
+  final double weightage;
+  final double progress;
   final TimelineVersionStatus status;
   final bool isBaseline;
   final String? changesSummary;
@@ -269,9 +278,12 @@ class TimelineVersion {
     required this.timelineId,
     required this.versionNumber,
     required this.name,
+    this.title,
     this.description,
     required this.startDate,
     required this.endDate,
+    this.weightage = 0.0,
+    this.progress = 0.0,
     required this.status,
     this.isBaseline = false,
     this.changesSummary,
@@ -294,9 +306,12 @@ class TimelineVersion {
     String? timelineId,
     int? versionNumber,
     String? name,
+    String? title,
     String? description,
     DateTime? startDate,
     DateTime? endDate,
+    double? weightage,
+    double? progress,
     TimelineVersionStatus? status,
     bool? isBaseline,
     String? changesSummary,
@@ -318,9 +333,12 @@ class TimelineVersion {
       timelineId: timelineId ?? this.timelineId,
       versionNumber: versionNumber ?? this.versionNumber,
       name: name ?? this.name,
+      title: title ?? this.title,
       description: description ?? this.description,
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
+      weightage: weightage ?? this.weightage,
+      progress: progress ?? this.progress,
       status: status ?? this.status,
       isBaseline: isBaseline ?? this.isBaseline,
       changesSummary: changesSummary ?? this.changesSummary,
@@ -345,6 +363,7 @@ class TimelineVersion {
       timelineId: json['timelineId'] as String? ?? '',
       versionNumber: json['versionNumber'] as int? ?? 1,
       name: json['name'] as String? ?? '',
+      title: json['title'] as String?,
       description: json['description'] as String?,
       startDate: json['startDate'] != null
           ? DateTime.parse(json['startDate'].toString())
@@ -352,6 +371,8 @@ class TimelineVersion {
       endDate: json['endDate'] != null
           ? DateTime.parse(json['endDate'].toString())
           : DateTime.now(),
+      weightage: (json['weightage'] as num?)?.toDouble() ?? 0.0,
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
       status: TimelineVersionStatus.fromJson(json['status']),
       isBaseline: json['isBaseline'] as bool? ?? false,
       changesSummary: json['changesSummary'] as String?,
@@ -390,9 +411,12 @@ class TimelineVersion {
       'timelineId': timelineId,
       'versionNumber': versionNumber,
       'name': name,
+      'title': title,
       'description': description,
       'startDate': startDate.toIso8601String(),
       'endDate': endDate.toIso8601String(),
+      'weightage': weightage,
+      'progress': progress,
       'status': status.toJson(),
       'isBaseline': isBaseline,
       'changesSummary': changesSummary,
@@ -417,6 +441,7 @@ class TimelineTask {
   final String timelineId;
   final String timelineVersionId;
   final String taskId;
+  final String? parentTaskId;
   final Task? task; // Loaded relation
 
   final int month;
@@ -424,6 +449,8 @@ class TimelineTask {
   final int week;
   final int weekOfMonth;
   final int order;
+  final double weightage;
+  final double progress;
 
   final DateTime? plannedStartDate;
   final DateTime? plannedEndDate;
@@ -439,12 +466,15 @@ class TimelineTask {
     required this.timelineId,
     required this.timelineVersionId,
     required this.taskId,
+    this.parentTaskId,
     this.task,
     required this.month,
     required this.year,
     required this.week,
     required this.weekOfMonth,
     this.order = 0,
+    this.weightage = 0.0,
+    this.progress = 0.0,
     this.plannedStartDate,
     this.plannedEndDate,
     required this.timelineStatus,
@@ -459,12 +489,15 @@ class TimelineTask {
     String? timelineId,
     String? timelineVersionId,
     String? taskId,
+    String? parentTaskId,
     Task? task,
     int? month,
     int? year,
     int? week,
     int? weekOfMonth,
     int? order,
+    double? weightage,
+    double? progress,
     DateTime? plannedStartDate,
     DateTime? plannedEndDate,
     TimelineTaskStatus? timelineStatus,
@@ -478,12 +511,15 @@ class TimelineTask {
       timelineId: timelineId ?? this.timelineId,
       timelineVersionId: timelineVersionId ?? this.timelineVersionId,
       taskId: taskId ?? this.taskId,
+      parentTaskId: parentTaskId ?? this.parentTaskId,
       task: task ?? this.task,
       month: month ?? this.month,
       year: year ?? this.year,
       week: week ?? this.week,
       weekOfMonth: weekOfMonth ?? this.weekOfMonth,
       order: order ?? this.order,
+      weightage: weightage ?? this.weightage,
+      progress: progress ?? this.progress,
       plannedStartDate: plannedStartDate ?? this.plannedStartDate,
       plannedEndDate: plannedEndDate ?? this.plannedEndDate,
       timelineStatus: timelineStatus ?? this.timelineStatus,
@@ -500,12 +536,15 @@ class TimelineTask {
       timelineId: json['timelineId'] as String? ?? '',
       timelineVersionId: json['timelineVersionId'] as String? ?? '',
       taskId: json['taskId'] as String? ?? json['task']?['id'] as String? ?? '',
+      parentTaskId: json['parentTaskId'] as String?,
       task: json['task'] != null ? Task.fromJson(json['task']) : null,
       month: json['month'] as int? ?? 1,
       year: json['year'] as int? ?? DateTime.now().year,
       week: json['week'] as int? ?? 1,
       weekOfMonth: json['weekOfMonth'] as int? ?? 1,
       order: json['order'] as int? ?? 0,
+      weightage: (json['weightage'] as num?)?.toDouble() ?? 0.0,
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
       plannedStartDate: json['plannedStartDate'] != null
           ? DateTime.parse(json['plannedStartDate'].toString())
           : null,
@@ -530,12 +569,15 @@ class TimelineTask {
       'timelineId': timelineId,
       'timelineVersionId': timelineVersionId,
       'taskId': taskId,
+      'parentTaskId': parentTaskId,
       'task': task?.toJson(),
       'month': month,
       'year': year,
       'week': week,
       'weekOfMonth': weekOfMonth,
       'order': order,
+      'weightage': weightage,
+      'progress': progress,
       'plannedStartDate': plannedStartDate?.toIso8601String(),
       'plannedEndDate': plannedEndDate?.toIso8601String(),
       'timelineStatus': timelineStatus.toJson(),

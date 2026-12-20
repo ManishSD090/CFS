@@ -24,6 +24,7 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
   late int _selectedYear;
 
   // Version Control
+  Timeline? _masterTimeline;
   String? _selectedVersionId;
   List<TimelineVersion> _versions = [];
   bool _isLoadingVersions = true;
@@ -47,15 +48,27 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
 
   Future<void> _fetchVersions() async {
     try {
-      final versions = await ref
-          .read(timelineControllerProvider.notifier)
-          .getTimelineVersions(widget.timelineId);
+      final controller = ref.read(timelineControllerProvider.notifier);
+      final results = await Future.wait([
+        controller.getTimelineById(widget.timelineId),
+        controller.getTimelineVersions(widget.timelineId),
+      ]);
+      final master = results[0] as Timeline;
+      final versions = results[1] as List<TimelineVersion>;
 
       if (mounted) {
         setState(() {
+          _masterTimeline = master;
           _versions = versions;
-          if (versions.isNotEmpty && _selectedVersionId == null) {
-            _selectedVersionId = versions.first.id;
+          if (versions.isNotEmpty &&
+              (_selectedVersionId == null ||
+                  !versions.any((v) => v.id == _selectedVersionId))) {
+            final activeOrApproved = versions.where((v) =>
+                v.status == TimelineVersionStatus.active ||
+                v.status == TimelineVersionStatus.approved);
+            _selectedVersionId = activeOrApproved.isNotEmpty
+                ? activeOrApproved.first.id
+                : versions.first.id;
           }
           _isLoadingVersions = false;
         });
@@ -262,18 +275,254 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
     }
   }
 
+  bool get _isMasterApproved {
+    if (_masterTimeline == null) return false;
+    return _masterTimeline!.status == TimelineStatus.approved ||
+        _masterTimeline!.status == TimelineStatus.active;
+  }
+
+  Future<void> _submitMasterForApproval() async {
+    await ref
+        .read(userControllerProvider.notifier)
+        .fetchUsers(status: 'ACTIVE');
+    if (!mounted) return;
+    String? selectedApproverId;
+    final commentController = TextEditingController();
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) =>
+            Consumer(builder: (context, ref, _) {
+          final userState = ref.watch(userControllerProvider);
+          return AlertDialog(
+            title: const Text("Submit Master Timeline",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text("Select Approver",
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.grey)),
+                const SizedBox(height: 6),
+                userState.when(
+                  loading: () => const Center(child: LinearProgressIndicator()),
+                  error: (err, _) => const Text("Failed to load users",
+                      style: TextStyle(color: Colors.red, fontSize: 12)),
+                  data: (data) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade400),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        hint: const Text("Choose Approver"),
+                        value: selectedApproverId,
+                        items: data.userList.map((u) {
+                          return DropdownMenuItem<String>(
+                            value: u.id,
+                            child: Text(u.name),
+                          );
+                        }).toList(),
+                        onChanged: (val) =>
+                            setDialogState(() => selectedApproverId = val),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: commentController,
+                  decoration: const InputDecoration(
+                    hintText: "Submission notes (optional)...",
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 2,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text("Cancel")),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryBlue),
+                child:
+                    const Text("Submit", style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+
+    if (confirm == true) {
+      if (selectedApproverId == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text("Please select an approver."),
+              backgroundColor: AppColors.alertRed));
+        }
+        return;
+      }
+      try {
+        await ref
+            .read(timelineControllerProvider.notifier)
+            .submitTimelineForApproval(widget.timelineId, {
+          "approverId": selectedApproverId,
+          "comments": commentController.text.trim(),
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text("Master Timeline submitted for approval"),
+              backgroundColor: AppColors.successGreen));
+          _fetchVersions();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text("Submission failed: $e"),
+              backgroundColor: AppColors.alertRed));
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final master = _masterTimeline;
+    final masterApproved = _isMasterApproved;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!_isLoadingVersions && _versions.isNotEmpty)
+        if (master != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: masterApproved
+                    ? Colors.green.withOpacity(0.35)
+                    : Colors.orange.withOpacity(0.45),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.03),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        "Master Timeline: ${master.name}",
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: masterApproved
+                            ? Colors.green.withOpacity(0.12)
+                            : Colors.orange.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        master.status.toJson(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: masterApproved
+                              ? Colors.green.shade800
+                              : Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      "${_formatDate(master.startDate.toIso8601String())} - ${_formatDate(master.endDate.toIso8601String())}",
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.black54),
+                    ),
+                    Text(
+                      "Overall Progress: ${master.overallProgress.toStringAsFixed(1)}%",
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryBlue),
+                    ),
+                  ],
+                ),
+                if (!masterApproved) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    master.status == TimelineStatus.rejected
+                        ? "Master Timeline was rejected${master.rejectionReason != null ? ': ${master.rejectionReason}' : ''}. Please update and resubmit."
+                        : master.status == TimelineStatus.pendingApproval
+                            ? "Pending leadership approval. Phase versions unlock once the Master Timeline is approved."
+                            : "Draft Master Timeline. Submit for approval to unlock Phase Versions.",
+                    style:
+                        TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                  if (master.status == TimelineStatus.draft ||
+                      master.status == TimelineStatus.rejected) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: _submitMasterForApproval,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryBlue,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
+                        child: const Text(
+                          "Submit Master Timeline for Approval",
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+
+        if (!_isLoadingVersions && masterApproved && _versions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 15.0),
             child: Row(
               children: [
                 Expanded(child: _buildVersionSelector()),
                 if (_selectedVersion?.status == TimelineVersionStatus.draft ||
-                    _selectedVersion?.status == TimelineVersionStatus.rejected)
+                    _selectedVersion?.status ==
+                        TimelineVersionStatus.rejected ||
+                    _selectedVersion?.status == TimelineVersionStatus.approved)
                   Padding(
                     padding: const EdgeInsets.only(left: 10.0),
                     child: ElevatedButton(
@@ -284,8 +533,12 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8)),
                       ),
-                      child: const Text("SUBMIT",
-                          style: TextStyle(
+                      child: Text(
+                          _selectedVersion?.status ==
+                                  TimelineVersionStatus.rejected
+                              ? "RESUBMIT"
+                              : "SUBMIT",
+                          style: const TextStyle(
                               color: Colors.white,
                               fontSize: 10,
                               fontWeight: FontWeight.bold)),
@@ -294,7 +547,56 @@ class _TimelineTabState extends ConsumerState<TimelineTab> {
               ],
             ),
           ),
-        FutureBuilder<Map<String, dynamic>>(
+        if (!_isLoadingVersions && masterApproved && _selectedVersion != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.primaryBlue.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.primaryBlue.withOpacity(0.2)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      "Phase Weightage: ${_selectedVersion!.weightage.toStringAsFixed(0)}%",
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textDark),
+                    ),
+                    Text(
+                      "Phase Progress: ${_selectedVersion!.progress.toStringAsFixed(1)}% (${_selectedVersion!.status.toJson()})",
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: _selectedVersion!.status ==
+                                  TimelineVersionStatus.rejected
+                              ? AppColors.alertRed
+                              : AppColors.primaryBlue),
+                    ),
+                  ],
+                ),
+                if (_selectedVersion!.status == TimelineVersionStatus.rejected)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      "Phase Rejected${_selectedVersion!.rejectionReason != null ? ': ${_selectedVersion!.rejectionReason}' : ''}. Edit this phase and resubmit for approval.",
+                      style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.alertRed,
+                          fontWeight: FontWeight.w500),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (masterApproved)
+          FutureBuilder<Map<String, dynamic>>(
             future: _calendarFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {

@@ -3,6 +3,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:construction_erp/core/dio_client.dart';
 import 'package:construction_erp/controllers/core_providers.dart';
+import 'package:construction_erp/controllers/project/project_controller.dart';
+import 'package:construction_erp/controllers/timeline/timeline_controller.dart';
 import 'package:construction_erp/models/task.dart'; // Assuming these models exist
 
 // ==========================================================================
@@ -206,6 +208,8 @@ class TaskController extends AsyncNotifier<TaskState> {
 
     // Invalidate details provider if someone else is watching it
     ref.invalidate(taskDetailsProvider(taskId));
+    ref.invalidate(projectControllerProvider);
+    ref.invalidate(timelineControllerProvider);
   }
 
   Future<void> updateTaskStatus(String id, String status, int progress) async {
@@ -226,6 +230,8 @@ class TaskController extends AsyncNotifier<TaskState> {
     });
 
     ref.invalidate(taskDetailsProvider(id));
+    ref.invalidate(projectControllerProvider);
+    ref.invalidate(timelineControllerProvider);
   }
 
   Future<void> createSubtask(String taskId, String description) async {
@@ -259,6 +265,9 @@ class TaskController extends AsyncNotifier<TaskState> {
       }).toList();
       return task.copyWith(subtasks: updatedSubtasks);
     });
+    ref.invalidate(taskDetailsProvider(taskId));
+    ref.invalidate(projectControllerProvider);
+    ref.invalidate(timelineControllerProvider);
 
     ref.invalidate(taskDetailsProvider(taskId));
   }

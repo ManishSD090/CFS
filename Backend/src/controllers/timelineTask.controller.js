@@ -1,5 +1,9 @@
 import prisma from '../config/database.js';
 import { checkUserPermission } from '../utils/permission.util.js';
+import {
+  recalculateVersionProgress,
+  recalculateTaskFromSubtasks,
+} from '../services/timelineProgress.service.js';
 
 
 // Helper function to check timeline permissions (following your exact pattern)
@@ -52,11 +56,14 @@ export const addTaskToTimeline = async (req, res) => {
     const {
       taskId,
       timelineVersionId,
+      parentTaskId = null,
       year,
       month,
       week,
       weekOfMonth,
       order,
+      weightage = 0,
+      progress = 0,
       isCritical = false,
       notes,
     } = req.body;
@@ -178,11 +185,14 @@ export const addTaskToTimeline = async (req, res) => {
           timelineId,
           timelineVersionId: timelineVersionId || null,
           taskId,
+          parentTaskId: parentTaskId || null,
           year,
           month,
           week,
           weekOfMonth: weekOfMonth || Math.ceil(week / 4),
           order: order || 0,
+          weightage: Number(weightage) || 0,
+          progress: Number(progress) || 0,
           plannedStartDate: synchronizedStartDate,
           plannedEndDate: synchronizedEndDate,
           timelineStatus: 'SCHEDULED',
@@ -206,6 +216,10 @@ export const addTaskToTimeline = async (req, res) => {
 
       return taskEntry;
     });
+
+    if (timelineTask.timelineVersionId) {
+      await recalculateVersionProgress(timelineTask.timelineVersionId);
+    }
 
     // Log activity
     await prisma.auditLog.create({
@@ -749,12 +763,19 @@ export const updateTimelineTask = async (req, res) => {
             if (sub.id) {
               await tx.subtask.update({
                 where: { id: sub.id },
-                data: { description: sub.description },
+                data: {
+                  description: sub.description,
+                  ...(sub.weightage !== undefined && {
+                    weightage: Number(sub.weightage) || 0,
+                  }),
+                },
               });
             } else {
               await tx.subtask.create({
                 data: {
                   description: sub.description,
+                  weightage: Number(sub.weightage) || 0,
+                  progress: Number(sub.progress) || 0,
                   taskId,
                   createdById: req.user.userId,
                   isCompleted: false,
@@ -771,6 +792,15 @@ export const updateTimelineTask = async (req, res) => {
           ...(req.body.week && {
             week: parseInt(req.body.week),
             weekOfMonth: Math.ceil(parseInt(req.body.week) / 4),
+          }),
+          ...(req.body.weightage !== undefined && {
+            weightage: Number(req.body.weightage) || 0,
+          }),
+          ...(req.body.progress !== undefined && {
+            progress: Number(req.body.progress) || 0,
+          }),
+          ...(req.body.parentTaskId !== undefined && {
+            parentTaskId: req.body.parentTaskId || null,
           }),
           ...(req.body.isCritical !== undefined && {
             isCritical: req.body.isCritical,
@@ -800,6 +830,11 @@ export const updateTimelineTask = async (req, res) => {
         timeout: 15000, // 15 seconds (default is 5000ms)
       }
     );
+
+    await recalculateTaskFromSubtasks(taskId);
+    if (updatedTimelineTask.timelineVersionId) {
+      await recalculateVersionProgress(updatedTimelineTask.timelineVersionId);
+    }
 
     res.json({
       success: true,
@@ -1227,6 +1262,11 @@ export const updateTaskTimelineStatus = async (req, res) => {
 
       return updated;
     });
+
+    await recalculateTaskFromSubtasks(taskId);
+    if (timelineTask.timelineVersionId) {
+      await recalculateVersionProgress(timelineTask.timelineVersionId);
+    }
 
     // Log activity
     await prisma.auditLog.create({

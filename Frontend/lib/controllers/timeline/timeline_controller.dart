@@ -370,6 +370,14 @@ class TimelineController extends AsyncNotifier<TimelineState> {
     ref.invalidate(timelineDetailsProvider(timelineId));
   }
 
+  /// POST /timelines/:id/submit
+  Future<void> submitTimelineForApproval(
+      String timelineId, Map<String, dynamic> payload) async {
+    await _dioClient.dio.post('$_basePath/$timelineId/submit', data: payload);
+    ref.invalidate(timelineDetailsProvider(timelineId));
+    await refresh();
+  }
+
   /// POST /timelines/:id/versions/:versionNumber/submit
   Future<void> submitVersionForApproval(String timelineId, int versionNumber,
       Map<String, dynamic> payload) async {

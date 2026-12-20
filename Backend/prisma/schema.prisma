@@ -676,6 +676,8 @@ model Subtask {
   updatedAt   DateTime            @updatedAt
   createdById String?
   order       Int?
+  weightage   Float               @default(0)
+  progress    Float               @default(0)
   createdBy   User?               @relation("SubtaskCreator", fields: [createdById], references: [id])
   task        Task                @relation(fields: [taskId], references: [id], onDelete: Cascade)
   assignments SubtaskAssignment[]
@@ -1497,6 +1499,7 @@ model Timeline {
   endDate          DateTime
   status           TimelineStatus     @default(DRAFT)
   currentVersion   Int                @default(1)
+  overallProgress  Float              @default(0)
   isCurrent        Boolean            @default(true)
   isBaseline       Boolean            @default(false)
   approvedById     String?
@@ -1531,9 +1534,12 @@ model TimelineVersion {
   timelineId      String
   versionNumber   Int
   name            String
+  title           String?
   description     String?
   startDate       DateTime
   endDate         DateTime
+  weightage       Float                 @default(0)
+  progress        Float                 @default(0)
   status          TimelineVersionStatus @default(DRAFT)
   isBaseline      Boolean               @default(false)
   changesSummary  String?
@@ -1563,11 +1569,14 @@ model TimelineTask {
   timelineId        String
   timelineVersionId String
   taskId            String
+  parentTaskId      String?
   month             Int                @db.SmallInt
   year              Int                @db.SmallInt
   week              Int                @db.SmallInt
   weekOfMonth       Int                @db.SmallInt
   order             Int                @default(0)
+  weightage         Float              @default(0)
+  progress          Float              @default(0)
   plannedStartDate  DateTime?
   plannedEndDate    DateTime?
   timelineStatus    TimelineTaskStatus @default(SCHEDULED)
@@ -1575,6 +1584,8 @@ model TimelineTask {
   notes             String?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
+  parentTask        TimelineTask?      @relation("TimelineTaskHierarchy", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  subtasks          TimelineTask[]     @relation("TimelineTaskHierarchy")
   task              Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
   timeline          Timeline           @relation(fields: [timelineId], references: [id], onDelete: Cascade)
   timelineVersion   TimelineVersion    @relation(fields: [timelineVersionId], references: [id], onDelete: Cascade)
@@ -1583,6 +1594,7 @@ model TimelineTask {
   @@index([timelineId])
   @@index([timelineVersionId])
   @@index([taskId])
+  @@index([parentTaskId])
   @@index([month, year, week])
 }
 

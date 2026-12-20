@@ -75,7 +75,7 @@ final pendingInspectionDprProvider = FutureProvider.autoDispose.family<List<Dail
     queryParameters: {
       'page': 1,
       'limit': 100,
-      'status': 'REVIEW', 
+      'status': 'PENDING_APPROVAL',
     },
     data: {}, // 🚨 Bypass backend crash on 'undefined' body
   );
@@ -109,22 +109,19 @@ class InspectionActionController extends AsyncNotifier<void> {
   Future<void> approveRejectDPR({required String dprId, required bool isApproved, String? comments}) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      
-      final statusStr = isApproved ? 'COMPLETED' : 'IN_PROGRESS';
-      
-      final payload = {
-        'status': statusStr, 
-        if (comments != null && comments.isNotEmpty) 'comments': comments,
-        
-        'params': { 'id': dprId },
-        'body': {
-          'status': statusStr,
+      if (isApproved) {
+        await _dioClient.dio.patch('/dpr/$dprId/approve', data: {
+          'status': 'APPROVED',
           if (comments != null && comments.isNotEmpty) 'comments': comments,
-        }
-      };
+        });
+      } else {
+        await _dioClient.dio.patch('/dpr/$dprId/reject', data: {
+          'rejectionReason': (comments != null && comments.isNotEmpty)
+              ? comments
+              : 'Rejected during inspection',
+        });
+      }
 
-      await _dioClient.dio.patch('/dpr/$dprId/approve', data: payload);
-      
       ref.invalidate(pendingInspectionDprProvider);
       ref.invalidate(dprDetailsProvider);
       ref.invalidate(projectInspectionSummaryProvider);

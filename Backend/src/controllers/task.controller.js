@@ -1,5 +1,9 @@
 import prisma from '../config/database.js';
 import { checkUserPermission } from '../utils/permission.util.js';
+import {
+  recalculateTaskFromSubtasks,
+  syncTaskToTimelineHierarchy,
+} from '../services/timelineProgress.service.js';
 
 
 // Helper function to check task permissions
@@ -534,6 +538,8 @@ export const updateTask = async (req, res) => {
       data: updates,
     });
 
+    await syncTaskToTimelineHierarchy(id, updatedTask.progress ?? 0);
+
     // Log activity
     await prisma.auditLog.create({
       data: {
@@ -725,9 +731,12 @@ export const createSubtask = async (req, res) => {
       data: {
         description,
         taskId,
+        weightage: Number(req.body.weightage) || 0,
         createdById: req.user.userId,
       },
     });
+
+    await recalculateTaskFromSubtasks(taskId);
 
     res.status(201).json({
       success: true,
@@ -808,6 +817,8 @@ export const updateSubtask = async (req, res) => {
       data: updates,
     });
 
+    await recalculateTaskFromSubtasks(subtask.taskId);
+
     res.json({
       success: true,
       message: 'Subtask updated successfully',
@@ -880,9 +891,17 @@ export const bulkUpdateSubtasks = async (req, res) => {
 
     await prisma.$transaction(updatePromises);
 
+    await recalculateTaskFromSubtasks(taskId);
+
+    const updatedTask = await prisma.task.findUnique({
+      where: { id: taskId },
+      include: { subtasks: true },
+    });
+
     res.json({
       success: true,
       message: `${updates.length} subtasks updated successfully`,
+      data: updatedTask,
     });
   } catch (error) {
     console.error('Bulk update subtasks error:', error);
@@ -960,6 +979,8 @@ export const deleteSubtask = async (req, res) => {
     await prisma.subtask.delete({
       where: { id },
     });
+
+    await recalculateTaskFromSubtasks(subtask.taskId);
 
     res.json({
       success: true,

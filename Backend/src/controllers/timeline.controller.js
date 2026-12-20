@@ -1,5 +1,10 @@
 import prisma from '../config/database.js';
 import { checkUserPermission } from '../utils/permission.util.js';
+import {
+  validateSiblingWeightages,
+  recalculateMasterTimelineProgress,
+  recalculateVersionProgress,
+} from '../services/timelineProgress.service.js';
 
 
 // Helper function to check timeline permissions
@@ -53,6 +58,10 @@ export const createTimeline = async (req, res) => {
       startDate,
       endDate,
       versionComment,
+      phases = [],
+      versions = [],
+      approverId,
+      status = 'DRAFT',
       tasks = [],
     } = req.body;
 
@@ -100,7 +109,63 @@ export const createTimeline = async (req, res) => {
       });
     }
 
+    const phaseInputs =
+      Array.isArray(versions) && versions.length > 0
+        ? versions
+        : Array.isArray(phases) && phases.length > 0
+          ? phases
+          : [];
+
+    const normalizedStatus =
+      status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'DRAFT';
+
+    if (normalizedStatus === 'PENDING_APPROVAL' && !approverId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Approver is required when submitting Master Timeline for approval',
+      });
+    }
+
+    if (phaseInputs.length > 0) {
+      const weightCheck = validateSiblingWeightages(phaseInputs, 'phase');
+      if (!weightCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: weightCheck.message,
+        });
+      }
+
+      if (
+        normalizedStatus === 'PENDING_APPROVAL' &&
+        Math.abs(weightCheck.sum - 100) > 0.1
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Phase weightages must sum to 100% before submitting for approval (current total: ${weightCheck.sum.toFixed(2)}%)`,
+        });
+      }
+
+      for (let i = 0; i < phaseInputs.length; i++) {
+        const p = phaseInputs[i];
+        const pStart = p.startDate ? new Date(p.startDate) : parsedStartDate;
+        const pEnd = p.endDate ? new Date(p.endDate) : parsedEndDate;
+        if (isNaN(pStart) || isNaN(pEnd) || pStart > pEnd) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid date range in phase ${i + 1}`,
+          });
+        }
+        if (pStart < parsedStartDate || pEnd > parsedEndDate) {
+          return res.status(400).json({
+            success: false,
+            message: `Phase ${i + 1} dates must fall within the Master Timeline start and end dates`,
+          });
+        }
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
+      const hasPhases = phaseInputs.length > 0;
       const timeline = await tx.timeline.create({
         data: {
           projectId,
@@ -108,27 +173,73 @@ export const createTimeline = async (req, res) => {
           description: description || null,
           startDate: parsedStartDate,
           endDate: parsedEndDate,
-          status: 'DRAFT',
-          currentVersion: 1,
+          status: normalizedStatus,
+          currentVersion: hasPhases ? phaseInputs.length : 1,
+          overallProgress: 0,
           isCurrent: true,
           createdById: req.user.userId,
           versionComment: versionComment || null,
         },
       });
 
-      const version = await tx.timelineVersion.create({
-        data: {
-          timelineId: timeline.id,
-          versionNumber: 1,
-          name: `Version 1: ${name}`,
-          description: description || null,
-          startDate: parsedStartDate,
-          endDate: parsedEndDate,
-          status: 'DRAFT',
-          createdById: req.user.userId,
-          changesSummary: versionComment || 'Initial version',
-        },
-      });
+      let version;
+      if (hasPhases) {
+        for (let pIdx = 0; pIdx < phaseInputs.length; pIdx++) {
+          const p = phaseInputs[pIdx];
+          const verNum = p.versionNumber || pIdx + 1;
+          const pTitle = (p.title || p.name || `Phase ${verNum}`).trim();
+          const pStart = p.startDate ? new Date(p.startDate) : parsedStartDate;
+          const pEnd = p.endDate ? new Date(p.endDate) : parsedEndDate;
+          const createdPhase = await tx.timelineVersion.create({
+            data: {
+              timelineId: timeline.id,
+              versionNumber: verNum,
+              name: p.name ? p.name.trim() : `Phase ${verNum}: ${pTitle}`,
+              title: pTitle,
+              description: p.description || null,
+              startDate: pStart,
+              endDate: pEnd,
+              weightage: Number(p.weightage) || 0,
+              progress: 0,
+              status: 'DRAFT',
+              createdById: req.user.userId,
+              changesSummary: p.changesSummary || p.description || `Phase ${verNum} setup`,
+            },
+          });
+          if (pIdx === 0) version = createdPhase;
+        }
+      } else {
+        version = await tx.timelineVersion.create({
+          data: {
+            timelineId: timeline.id,
+            versionNumber: 1,
+            name: `Phase 1: ${name}`,
+            title: name,
+            description: description || null,
+            startDate: parsedStartDate,
+            endDate: parsedEndDate,
+            weightage: 100,
+            progress: 0,
+            status: 'DRAFT',
+            createdById: req.user.userId,
+            changesSummary: versionComment || 'Initial phase',
+          },
+        });
+      }
+
+      if (normalizedStatus === 'PENDING_APPROVAL' && approverId) {
+        await tx.timelineApproval.create({
+          data: {
+            timelineId: timeline.id,
+            approvalType: 'MASTER_TIMELINE',
+            entityType: 'TIMELINE',
+            entityId: timeline.id,
+            requestedById: req.user.userId,
+            approverId,
+            status: 'PENDING',
+          },
+        });
+      }
 
       for (let i = 0; i < tasks.length; i++) {
         const taskData = tasks[i];
@@ -168,6 +279,8 @@ export const createTimeline = async (req, res) => {
           const subtaskData = taskData.subtasks.map((subtask) => ({
             description: subtask.description.trim(),
             isCompleted: false,
+            weightage: Number(subtask.weightage) || 0,
+            progress: Number(subtask.progress) || 0,
             taskId: task.id,
             createdById: req.user.userId,
           }));
@@ -180,6 +293,7 @@ export const createTimeline = async (req, res) => {
             timelineId: timeline.id,
             timelineVersionId: version.id,
             taskId: task.id,
+            parentTaskId: taskData.parentTaskId || null,
             year: taskData.year || null,
             month: taskData.month || null,
             week: taskData.week || null,
@@ -187,6 +301,8 @@ export const createTimeline = async (req, res) => {
               taskData.weekOfMonth ||
               (taskData.week ? Math.ceil(taskData.week / 4) : null),
             order: taskData.order || i,
+            weightage: Number(taskData.weightage) || 0,
+            progress: Number(taskData.progress) || 0,
             // Apply exact same dates to Timeline Task
             plannedStartDate: taskStartDate,
             plannedEndDate: taskEndDate,
@@ -229,13 +345,15 @@ export const createTimeline = async (req, res) => {
       },
     });
 
+    await recalculateMasterTimelineProgress(result.timeline.id);
+
     const timelineWithDetails = await prisma.timeline.findUnique({
       where: { id: result.timeline.id },
       include: {
         project: true,
         createdBy: true,
         timelineVersions: {
-          where: { versionNumber: 1 },
+          orderBy: { versionNumber: 'asc' },
           include: {
             timelineTasks: {
               include: {
@@ -317,6 +435,9 @@ export const getAllTimelines = async (req, res) => {
         include: {
           project: true,
           createdBy: true,
+          timelineVersions: {
+            orderBy: { versionNumber: 'asc' },
+          },
         },
         skip,
         take: parseInt(limit),
@@ -365,6 +486,9 @@ export const getTimelineById = async (req, res) => {
       include: {
         project: true,
         createdBy: true,
+        timelineVersions: {
+          orderBy: { versionNumber: 'asc' },
+        },
         timelineTasks: {
           include: {
             task: {
@@ -501,10 +625,10 @@ export const submitTimelineForApproval = async (req, res) => {
         });
     }
 
-    if (access.timeline.status !== 'DRAFT') {
+    if (!['DRAFT', 'REJECTED'].includes(access.timeline.status)) {
       return res.status(400).json({
         success: false,
-        message: `Timeline must be in DRAFT status to submit. Current status: ${access.timeline.status}`,
+        message: `Timeline must be in DRAFT or REJECTED status to submit. Current status: ${access.timeline.status}`,
       });
     }
 
@@ -583,7 +707,7 @@ export const submitTimelineForApproval = async (req, res) => {
 export const approveRejectTimeline = async (req, res) => {
   try {
     const { id } = req.params;
-    const { action, rejectionReason } = req.body;
+    const { action, rejectionReason, phaseDecisions = [] } = req.body;
 
     const hasPermission = await checkTimelinePermission(
       req.user.userId,
@@ -637,14 +761,23 @@ export const approveRejectTimeline = async (req, res) => {
     }
 
     const updatedTimeline = await prisma.$transaction(async (tx) => {
+      const hasPhaseDecisions =
+        Array.isArray(phaseDecisions) && phaseDecisions.length > 0;
+      const anyPhaseApproved = hasPhaseDecisions
+        ? phaseDecisions.some((pd) => pd.action === 'approve')
+        : action === 'approve';
+
       let newStatus;
       let decision;
 
-      if (action === 'approve') {
+      if (anyPhaseApproved) {
         newStatus = 'APPROVED';
-        decision = 'APPROVED';
-      } else if (action === 'reject') {
-        newStatus = 'DRAFT';
+        decision = hasPhaseDecisions &&
+            phaseDecisions.some((pd) => pd.action === 'reject')
+          ? 'PARTIAL_APPROVED'
+          : 'APPROVED';
+      } else if (action === 'reject' || hasPhaseDecisions) {
+        newStatus = 'REJECTED';
         decision = 'REJECTED';
       } else {
         throw new Error('Invalid action. Use "approve" or "reject"');
@@ -654,11 +787,56 @@ export const approveRejectTimeline = async (req, res) => {
         where: { id },
         data: {
           status: newStatus,
-          approvedById: action === 'approve' ? req.user.userId : null,
-          approvedAt: action === 'approve' ? new Date() : null,
-          rejectionReason: action === 'reject' ? rejectionReason : null,
+          approvedById: anyPhaseApproved ? req.user.userId : null,
+          approvedAt: anyPhaseApproved ? new Date() : null,
+          rejectionReason: !anyPhaseApproved ? rejectionReason : null,
         },
       });
+
+      if (hasPhaseDecisions) {
+        for (const pd of phaseDecisions) {
+          if (!pd.versionId) continue;
+          const isPhaseApproved = pd.action === 'approve';
+          await tx.timelineVersion.updateMany({
+            where: { id: pd.versionId, timelineId: id },
+            data: {
+              status: isPhaseApproved ? 'APPROVED' : 'REJECTED',
+              approvedById: isPhaseApproved ? req.user.userId : null,
+              approvedAt: isPhaseApproved ? new Date() : null,
+              rejectionReason: isPhaseApproved
+                ? null
+                : pd.rejectionReason ||
+                  rejectionReason ||
+                  'Rejected during master timeline review',
+            },
+          });
+        }
+      } else if (action === 'approve') {
+        await tx.timelineVersion.updateMany({
+          where: {
+            timelineId: id,
+            status: { in: ['DRAFT', 'PENDING_REVIEW', 'REJECTED'] },
+          },
+          data: {
+            status: 'APPROVED',
+            approvedById: req.user.userId,
+            approvedAt: new Date(),
+            rejectionReason: null,
+          },
+        });
+      } else if (action === 'reject') {
+        await tx.timelineVersion.updateMany({
+          where: {
+            timelineId: id,
+            status: { in: ['DRAFT', 'PENDING_REVIEW'] },
+          },
+          data: {
+            status: 'REJECTED',
+            rejectionReason:
+              rejectionReason || 'Rejected during master timeline review',
+          },
+        });
+      }
 
       if (approvalRequest) {
         await tx.timelineApproval.update({
@@ -675,14 +853,17 @@ export const approveRejectTimeline = async (req, res) => {
       await tx.timelineHistory.create({
         data: {
           timelineId: id,
-          action:
-            action === 'approve' ? 'TIMELINE_APPROVED' : 'TIMELINE_REJECTED',
+          action: anyPhaseApproved ? 'TIMELINE_APPROVED' : 'TIMELINE_REJECTED',
           entityType: 'TIMELINE',
           entityId: id,
           performedById: req.user.userId,
           notes:
             rejectionReason ||
-            (action === 'approve' ? 'Timeline approved' : 'Timeline rejected'),
+            (decision === 'PARTIAL_APPROVED'
+              ? 'Master timeline partially approved'
+              : anyPhaseApproved
+                ? 'Timeline approved'
+                : 'Timeline rejected'),
         },
       });
 
@@ -1213,11 +1394,39 @@ export const createTaskAndAddToTimeline = async (req, res) => {
       month,
       week,
       timelineVersionId,
+      weightage = 0,
       isCritical = false,
       notes,
       order = 0,
       subtasks = [],
     } = req.body;
+
+    if (timelineVersionId && Number(weightage) > 0) {
+      const existingPhaseTasks = await prisma.timelineTask.findMany({
+        where: { timelineVersionId, parentTaskId: null },
+        select: { weightage: true },
+      });
+      const taskWeightCheck = validateSiblingWeightages(
+        [...existingPhaseTasks, { weightage: Number(weightage) }],
+        'phase task'
+      );
+      if (!taskWeightCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: taskWeightCheck.message,
+        });
+      }
+    }
+
+    if (Array.isArray(subtasks) && subtasks.length > 0) {
+      const subCheck = validateSiblingWeightages(subtasks, 'subtask');
+      if (!subCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: subCheck.message,
+        });
+      }
+    }
 
     const access = await validateTimelineAccess(
       timelineId,
@@ -1261,6 +1470,8 @@ export const createTaskAndAddToTimeline = async (req, res) => {
           data: subtasks.map((s) => ({
             description: s.description,
             isCompleted: false,
+            weightage: Number(s.weightage) || 0,
+            progress: Number(s.progress) || 0,
             taskId: task.id,
             createdById: req.user.userId,
           })),
@@ -1278,6 +1489,8 @@ export const createTaskAndAddToTimeline = async (req, res) => {
           week: parseInt(week),
           weekOfMonth: parseInt(week) ? Math.ceil(parseInt(week) / 4) : 1,
           order: order || 0,
+          weightage: Number(weightage) || 0,
+          progress: 0,
           // Apply exact same dates to Timeline Task
           plannedStartDate: synchronizedStartDate,
           plannedEndDate: synchronizedEndDate,
@@ -1289,6 +1502,10 @@ export const createTaskAndAddToTimeline = async (req, res) => {
 
       return { task, timelineTask };
     });
+
+    if (result.timelineTask.timelineVersionId) {
+      await recalculateVersionProgress(result.timelineTask.timelineVersionId);
+    }
 
     res.status(201).json({
       success: true,
